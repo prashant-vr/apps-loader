@@ -1,20 +1,22 @@
-// Cross-browser MV3 background script (Chrome service worker & Firefox event page)
+// Cross-browser background script (Chrome MV3 service worker & Firefox MV2/MV3 event page)
 const ext = globalThis.browser ?? globalThis.chrome;
+const actionApi = ext.action ?? ext.browserAction;
+const menusApi = ext.menus ?? ext.contextMenus;
 const DEFAULT_SERVER_URL = 'https://apps-loader.logicmesh.ovh';
 const MENU_PAGE = 'apps-loader-save-page';
 const MENU_LINK = 'apps-loader-save-link';
 const MENU_SIDEBAR = 'apps-loader-open-sidebar';
 
 const flashBadge = async (tabId, text, color) => {
-  if (!ext.action?.setBadgeText) return;
+  if (!actionApi?.setBadgeText) return;
   try {
     const target = typeof tabId === 'number' ? { tabId } : {};
-    await ext.action.setBadgeText({ ...target, text });
-    if (ext.action.setBadgeBackgroundColor) {
-      await ext.action.setBadgeBackgroundColor({ ...target, color });
+    await actionApi.setBadgeText({ ...target, text });
+    if (actionApi.setBadgeBackgroundColor) {
+      await actionApi.setBadgeBackgroundColor({ ...target, color });
     }
     setTimeout(() => {
-      Promise.resolve(ext.action.setBadgeText({ ...target, text: '' })).catch(() => {});
+      Promise.resolve(actionApi.setBadgeText({ ...target, text: '' })).catch(() => {});
     }, 2400);
   } catch {
     // Ignore badge errors on restricted browser pages
@@ -23,7 +25,7 @@ const flashBadge = async (tabId, text, color) => {
 
 const createMenuItem = async (props) => {
   try {
-    await ext.contextMenus.create(props);
+    await menusApi.create(props);
   } catch (err) {
     // Ignore duplicate id errors during rapid reloads
     if (!String(err?.message || '').includes('duplicate')) {
@@ -34,12 +36,10 @@ const createMenuItem = async (props) => {
 
 let settingUpMenus = false;
 const setupMenus = async () => {
-  if (!ext.contextMenus || settingUpMenus) return;
+  if (!menusApi || settingUpMenus) return;
   settingUpMenus = true;
   try {
-    // NOTE: In Firefox MV3, browser.contextMenus.removeAll() returns a Promise
-    // and does NOT invoke a callback argument. Always await it!
-    await ext.contextMenus.removeAll();
+    await menusApi.removeAll();
 
     await createMenuItem({
       id: MENU_PAGE,
@@ -55,7 +55,7 @@ const setupMenus = async () => {
       await createMenuItem({
         id: MENU_SIDEBAR,
         title: 'Open Apps Loader Sidebar',
-        contexts: ['page', 'action']
+        contexts: ['page', ext.browserAction ? 'browser_action' : 'action']
       });
     }
     console.log('[AppsLoaderExt] Context menus registered');
@@ -80,8 +80,8 @@ if (ext.runtime.onStartup) {
 // Also run on initial load so Firefox temporary add-on reloads always have menus immediately
 setupMenus();
 
-if (ext.contextMenus?.onClicked) {
-  ext.contextMenus.onClicked.addListener(async (info, tab) => {
+if (menusApi?.onClicked) {
+  menusApi.onClicked.addListener(async (info, tab) => {
     if (info.menuItemId === MENU_SIDEBAR) {
       try {
         if (ext.sidebarAction?.open) {

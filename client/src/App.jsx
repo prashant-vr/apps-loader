@@ -8,6 +8,7 @@ const HubPage = lazy(() => import('./pages/HubPage.jsx'));
 const LoginPage = lazy(() => import('./pages/LoginPage.jsx'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage.jsx'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage.jsx'));
+const SharePage = lazy(() => import('./pages/SharePage.jsx'));
 const FiddlePage = lazy(() => import('./pages/FiddlePage.jsx'));
 const AdminPage = lazy(() => import('./pages/AdminPage.jsx'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage.jsx'));
@@ -23,6 +24,14 @@ const App = () => (
         element={
           <ProtectedRoute>
             <DashboardPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/share"
+        element={
+          <ProtectedRoute>
+            <SharePage />
           </ProtectedRoute>
         }
       />

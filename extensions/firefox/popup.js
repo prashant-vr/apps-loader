@@ -2,6 +2,7 @@
 // Pure functional ES6, native fetch, zero innerHTML with untrusted data.
 
 const ext = globalThis.browser ?? globalThis.chrome;
+const actionApi = ext.action ?? ext.browserAction;
 const DEFAULT_SERVER_URL = 'https://apps-loader.logicmesh.ovh';
 const STORAGE_KEYS = {
   serverUrl: 'appsLoaderServerUrl',
@@ -9,10 +10,8 @@ const STORAGE_KEYS = {
   username: 'appsLoaderUsername'
 };
 
-const isSidebarMode = new URLSearchParams(window.location.search).get('mode') === 'sidebar';
-if (isSidebarMode) {
-  document.body.classList.add('sidebar-mode');
-}
+const isSidebarMode = document.body?.classList?.contains('sidebar-mode')
+  || window.location.pathname.endsWith('/sidebar.html');
 
 const state = {
   serverUrl: DEFAULT_SERVER_URL,
@@ -124,11 +123,11 @@ const apiFetch = async (path, options = {}) => {
 };
 
 const setBadge = async (saved) => {
-  if (!state.activeTabId || !ext?.action?.setBadgeText) return;
+  if (!state.activeTabId || !actionApi?.setBadgeText) return;
   try {
-    await ext.action.setBadgeText({ tabId: state.activeTabId, text: saved ? '✓' : '' });
-    if (saved && ext.action.setBadgeBackgroundColor) {
-      await ext.action.setBadgeBackgroundColor({ tabId: state.activeTabId, color: '#10b981' });
+    await actionApi.setBadgeText({ tabId: state.activeTabId, text: saved ? '✓' : '' });
+    if (saved && actionApi.setBadgeBackgroundColor) {
+      await actionApi.setBadgeBackgroundColor({ tabId: state.activeTabId, color: '#10b981' });
     }
   } catch {
     // Ignore badge errors on restricted tabs
@@ -398,6 +397,7 @@ const attachSidebarTabListeners = () => {
 };
 
 const init = async () => {
+  console.log('[AppsLoaderPopup] Initializing', isSidebarMode ? 'sidebar' : 'popup');
   try {
     // Show "Open Sidebar" button in popup mode when browser supports sidebar/sidePanel
     if (!isSidebarMode && (ext?.sidebarAction?.open || ext?.sidePanel?.open)) {
@@ -407,6 +407,10 @@ const init = async () => {
     $('bmIconPreview').addEventListener('error', () => {
       $('bmIconPreview').src = 'icons/icon-32.png';
     });
+
+    if (!ext?.storage?.local) {
+      throw new Error('Extension storage API unavailable in this browser context.');
+    }
 
     const saved = await ext.storage.local.get([
       STORAGE_KEYS.serverUrl,
@@ -476,7 +480,11 @@ $('grantPermissionBtn').addEventListener('click', async () => {
   if (granted) {
     await updatePermissionBanner();
     showStatus('Permission granted!');
-    if (state.token) init();
+    if (state.token) if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
   } else {
     showStatus('Permission was declined.', 'error');
   }
@@ -675,4 +683,8 @@ $('recentSearch').addEventListener('input', (e) => {
   searchTimer = setTimeout(() => loadBookmarks(e.target.value.trim()), 180);
 });
 
-init();
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}

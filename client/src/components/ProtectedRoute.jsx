@@ -9,7 +9,15 @@ export const ProtectedRoute = ({ children, requireAdmin = false }) => {
   const location = useLocation();
 
   if (isLoading) return <PageLoader />;
-  if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  if (!user) {
+    return (
+      <Navigate
+        to="/login"
+        state={{ from: `${location.pathname}${location.search}` }}
+        replace
+      />
+    );
+  }
 
   if (requireAdmin && user.role !== 'admin') {
     return (

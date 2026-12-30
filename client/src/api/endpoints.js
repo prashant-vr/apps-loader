@@ -26,6 +26,8 @@ export const fiddleApi = {
 
 export const bookmarksApi = {
   list: () => apiRequest('/api/bookmarks'),
+  categories: () => apiRequest('/api/bookmarks/categories'),
+  check: (url) => apiRequest(`/api/bookmarks/check?url=${encodeURIComponent(url)}`),
   preview: (url) => apiRequest('/api/preview-url', { method: 'POST', body: { url } }),
   create: (payload) => apiRequest('/api/bookmarks', { method: 'POST', body: payload }),
   update: (id, payload) => apiRequest(`/api/bookmarks/${id}`, { method: 'PATCH', body: payload }),

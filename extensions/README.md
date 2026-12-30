@@ -12,9 +12,10 @@ This copies `popup.html`, `popup.css`, `popup.js`, `background.js`, and `icons/`
 ## Install in Firefox (Popup + Sidebar)
 1. Open `about:debugging#/runtime/this-firefox`
 2. Click **Load Temporary Add-on...**
-3. Select `extensions/firefox/manifest.json`
-4. **If you already loaded it earlier**: click **Reload** next to *Apps Loader Bookmarks* so the new `background.js`, `popup.*`, and `sidebar_action` load cleanly!
-5. Open the **Sidebar** with **`Alt+Shift+L`** (or the `▤` icon inside the popup, or View → Sidebar → Apps Loader, or right-click → **Open Apps Loader Sidebar**).
+3. **Recommended (fixes Flatpak/Snap sandbox issue!)**: Select the packaged archive **`extensions/dist/apps_loader_bookmarks-1.3.0.zip`** instead of `manifest.json`.
+   *(Why? On Flatpak/Snap Firefox, picking `manifest.json` alone only grants sandbox access to that single file — causing `last updated: 1970`, missing icons, blank popup, and no right-click menu. Loading the `.zip` lets Firefox read every file inside.)*
+   To rebuild the zip after edits: `npm run build:firefox-zip`.
+4. Open the **Sidebar** with **`Alt+Shift+L`** (or the `▤` icon inside the popup, or View → Sidebar → Apps Loader, or right-click → **Open Apps Loader Sidebar**).
 
 ### Firefox Tip: Host Permissions
 Firefox MV3 may prompt you to allow access to `apps-loader.logicmesh.ovh`. Click the **"Allow Access"** button if shown in the popup/sidebar banner (or go to `about:addons` → Apps Loader Bookmarks → **Permissions** and enable access to `https://apps-loader.logicmesh.ovh/*`).

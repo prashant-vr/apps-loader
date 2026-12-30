@@ -66,6 +66,18 @@ db.exec(`
   );
 
   INSERT OR IGNORE INTO settings (key, value) VALUES ('auto_approve', '0');
+
+  CREATE TABLE IF NOT EXISTS api_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    token_prefix TEXT NOT NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    scope TEXT DEFAULT 'bookmarks',
+    last_used_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(user_id) REFERENCES users(id)
+  );
 `);
 
 // Auto-migration helper for existing legacy databases
@@ -100,6 +112,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_apps_featured ON apps(is_featured);
   CREATE INDEX IF NOT EXISTS idx_bookmarks_user ON bookmarks(user_id);
   CREATE INDEX IF NOT EXISTS idx_bookmarks_public ON bookmarks(is_public, is_protected);
+  CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);
 `);
 
 // --- User Functions ---
@@ -295,4 +308,62 @@ export const getProtectedBookmarks = (userId) => {
     WHERE bookmarks.is_protected = 1 AND bookmarks.user_id = ?
     ORDER BY bookmarks.created_at DESC
   `).all(userId);
+};
+
+export const getBookmarkByUrl = (userId, url) => {
+  const clean = String(url || '').trim();
+  const alt = clean.endsWith('/') ? clean.slice(0, -1) : `${clean}/`;
+  return db.prepare(`
+    SELECT * FROM bookmarks
+    WHERE user_id = ? AND (url = ? OR url = ?)
+    ORDER BY created_at DESC LIMIT 1
+  `).get(userId, clean, alt);
+};
+
+export const getBookmarkCategories = (userId) => {
+  return db.prepare(`
+    SELECT DISTINCT category FROM bookmarks
+    WHERE user_id = ? AND category IS NOT NULL AND TRIM(category) != ''
+    ORDER BY category COLLATE NOCASE ASC
+  `).all(userId).map((r) => r.category.trim());
+};
+
+// --- API Token Functions (Store SHA-256 hash only) ---
+export const createApiToken = (userId, name, tokenPrefix, tokenHash, scope = 'bookmarks') => {
+  const stmt = db.prepare(`
+    INSERT INTO api_tokens (user_id, name, token_prefix, token_hash, scope)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  return stmt.run(userId, name, tokenPrefix, tokenHash, scope);
+};
+
+export const listApiTokensByUser = (userId) => {
+  return db.prepare(`
+    SELECT id, name, token_prefix, scope, last_used_at, created_at
+    FROM api_tokens
+    WHERE user_id = ?
+    ORDER BY created_at DESC
+  `).all(userId);
+};
+
+export const findApiTokenWithUser = (tokenHash) => {
+  return db.prepare(`
+    SELECT api_tokens.id as token_id, api_tokens.user_id, api_tokens.name as token_name,
+           api_tokens.scope, users.id, users.username, users.role, users.is_approved, users.pin
+    FROM api_tokens
+    JOIN users ON api_tokens.user_id = users.id
+    WHERE api_tokens.token_hash = ?
+  `).get(tokenHash);
+};
+
+export const touchApiToken = (tokenId) => {
+  return db.prepare('UPDATE api_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?').run(tokenId);
+};
+
+export const deleteApiToken = (id, userId) => {
+  return db.prepare('DELETE FROM api_tokens WHERE id = ? AND user_id = ?').run(id, userId);
+};
+
+export const deleteApiTokenByHash = (tokenHash) => {
+  return db.prepare('DELETE FROM api_tokens WHERE token_hash = ?').run(tokenHash);
 };

@@ -34,6 +34,12 @@ export const bookmarksApi = {
   removePin: () => apiRequest('/api/settings/pin', { method: 'DELETE' })
 };
 
+export const tokensApi = {
+  list: () => apiRequest('/api/tokens'),
+  create: (name) => apiRequest('/api/tokens', { method: 'POST', body: { name } }),
+  revoke: (id) => apiRequest(`/api/tokens/${id}`, { method: 'DELETE' })
+};
+
 export const adminApi = {
   overview: () => apiRequest('/api/admin/overview'),
   setUserApproval: (id, isApproved) =>

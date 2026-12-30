@@ -25,6 +25,7 @@ import {
 import { toast } from 'sonner';
 import AppShell from '../components/AppShell.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import ExtensionTokensCard from '../components/ExtensionTokensCard.jsx';
 import { CardGridSkeleton } from '../components/Skeletons.jsx';
 import { appsApi, bookmarksApi } from '../api/endpoints.js';
 import { useAuth } from '../hooks/useAuth.jsx';
@@ -768,6 +769,9 @@ const DashboardPage = () => {
                   </button>
                 )}
               </div>
+
+              {/* Browser Extension API Tokens */}
+              <ExtensionTokensCard />
             </div>
 
             {/* Bookmarks List */}

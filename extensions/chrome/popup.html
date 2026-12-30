@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apps Loader</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img src="icons/icon-32.png" alt="Apps Loader" class="brand-icon" />
+      <div class="brand-text">
+        <strong>Apps<span>Loader</span></strong>
+        <small id="serverBadge">apps-loader.logicmesh.ovh</small>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button type="button" id="openDashboardBtn" class="icon-btn" title="Open Dashboard" aria-label="Open Dashboard">↗</button>
+      <button type="button" id="toggleSettingsBtn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
+    </div>
+  </header>
+
+  <div id="statusBar" class="status-bar hidden" role="status"></div>
+
+  <!-- Settings View -->
+  <section id="settingsView" class="panel hidden">
+    <h2 class="section-title">Connection Settings</h2>
+    <label class="field">
+      <span>Server URL</span>
+      <input type="url" id="serverUrlInput" placeholder="https://apps-loader.logicmesh.ovh" />
+    </label>
+    <div class="row-actions">
+      <button type="button" id="saveSettingsBtn" class="btn btn-primary">Save Server</button>
+      <button type="button" id="closeSettingsBtn" class="btn btn-ghost">Back</button>
+    </div>
+    <div id="accountBox" class="account-box hidden">
+      <div class="account-meta">
+        <span>Signed in as <strong id="accountName"></strong></span>
+      </div>
+      <button type="button" id="logoutBtn" class="btn btn-danger-outline btn-sm">Sign Out &amp; Revoke Token</button>
+    </div>
+  </section>
+
+  <!-- Auth View -->
+  <section id="authView" class="panel hidden">
+    <div class="tabs">
+      <button type="button" id="authTabLogin" class="tab active">Sign In</button>
+      <button type="button" id="authTabToken" class="tab">API Token</button>
+    </div>
+
+    <form id="loginForm" class="form">
+      <label class="field">
+        <span>Username</span>
+        <input type="text" id="loginUsername" required autocomplete="username" placeholder="Your username" />
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input type="password" id="loginPassword" required autocomplete="current-password" placeholder="••••••••" />
+      </label>
+      <button type="submit" id="loginSubmitBtn" class="btn btn-primary btn-block">Connect Extension</button>
+    </form>
+
+    <form id="tokenForm" class="form hidden">
+      <label class="field">
+        <span>API Token (from Dashboard)</span>
+        <input type="password" id="tokenInput" required placeholder="alb_..." />
+      </label>
+      <p class="hint">Create one in Dashboard → Bookmarks → Extension API Tokens.</p>
+      <button type="submit" id="tokenSubmitBtn" class="btn btn-primary btn-block">Save &amp; Verify Token</button>
+    </form>
+  </section>
+
+  <!-- Main Authenticated View -->
+  <section id="mainView" class="panel hidden">
+    <div class="tabs">
+      <button type="button" id="tabSave" class="tab active">Save Page</button>
+      <button type="button" id="tabRecent" class="tab">Saved Links</button>
+    </div>
+
+    <!-- Save Tab -->
+    <form id="saveForm" class="form">
+      <div id="alreadySavedBanner" class="saved-banner hidden">
+        <span>✓ Already saved in your bookmarks</span>
+        <button type="button" id="deleteExistingBtn" class="link-danger">Delete</button>
+      </div>
+
+      <div class="url-preview">
+        <img id="bmIconPreview" src="icons/icon-32.png" alt="" class="favicon" />
+        <input type="url" id="bmUrl" required placeholder="https://example.com" />
+      </div>
+
+      <label class="field">
+        <span>Title</span>
+        <input type="text" id="bmTitle" maxlength="120" placeholder="Page title" />
+      </label>
+
+      <label class="field">
+        <span>Category (optional)</span>
+        <input type="text" id="bmCategory" maxlength="40" list="categoryOptions" placeholder="e.g. Dev, Tools, Reading" />
+        <datalist id="categoryOptions"></datalist>
+      </label>
+
+      <div id="categoryChips" class="chip-row"></div>
+
+      <div class="visibility-group" role="radiogroup" aria-label="Visibility">
+        <label class="vis-option">
+          <input type="radio" name="visibility" value="public" checked />
+          <span>Public</span>
+        </label>
+        <label class="vis-option">
+          <input type="radio" name="visibility" value="private" />
+          <span>Private</span>
+        </label>
+        <label class="vis-option vis-vault">
+          <input type="radio" name="visibility" value="vault" />
+          <span>PIN Vault</span>
+        </label>
+      </div>
+
+      <button type="submit" id="saveBookmarkBtn" class="btn btn-primary btn-block">Save Bookmark</button>
+    </form>
+
+    <!-- Recent Tab -->
+    <div id="recentPane" class="hidden">
+      <input type="search" id="recentSearch" class="search-input" placeholder="Search bookmarks..." />
+      <div id="recentList" class="recent-list"></div>
+    </div>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

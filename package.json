@@ -8,6 +8,7 @@
     "dev": "vite --config client/vite.config.js",
     "dev:server": "node --watch src/server.js",
     "build": "vite build --config client/vite.config.js",
+    "build:ext": "node scripts/sync-extensions.js",
     "start": "node src/server.js",
     "test": "node --check src/server.js && node --check src/routes/api.js && node --check src/db.js && node --check src/security.js"
   },

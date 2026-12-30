@@ -7,9 +7,12 @@ import * as db from '../db.js';
 import { UPLOADS_DIR } from '../config.js';
 import {
   generateToken,
+  generateApiToken,
   getCookieOptions,
+  isExtensionOrigin,
   optionalAuth,
   requireAuthApi,
+  requireCookieSessionApi,
   requireAdminApi,
   requireApprovalApi
 } from '../middleware.js';
@@ -95,8 +98,32 @@ router.use((_req, res, next) => {
   next();
 });
 
-// Always apply same-origin guard on mutating API calls
-router.use(verifySameOrigin);
+// Strict CORS for browser extensions (Bearer token auth only, NO cookies/credentials)
+router.use((req, res, next) => {
+  const origin = req.headers.origin;
+  const isExtAllowedPath =
+    req.path.startsWith('/ext/') ||
+    req.path.startsWith('/bookmarks') ||
+    req.path === '/preview-url' ||
+    req.path === '/health';
+
+  if (isExtensionOrigin(origin) && isExtAllowedPath) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Max-Age', '600');
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    return next();
+  }
+
+  // Standard web dashboard routes keep same-origin CSRF guard
+  if (req.headers.authorization?.toLowerCase().startsWith('bearer ') && isExtAllowedPath) {
+    return next();
+  }
+
+  return verifySameOrigin(req, res, next);
+});
 
 // --- Health ---
 router.get('/health', (_req, res) => {
@@ -375,10 +402,125 @@ router.post('/fiddle/save', requireAuthApi, requireApprovalApi, (req, res) => {
   }
 });
 
+// --- API Tokens (Web Dashboard Session Only) ---
+router.get('/tokens', requireCookieSessionApi, (req, res) => {
+  const tokens = db.listApiTokensByUser(req.user.id);
+  return res.json({ tokens });
+});
+
+router.post('/tokens', requireCookieSessionApi, (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 60) || 'Browser Extension';
+  const existing = db.listApiTokensByUser(req.user.id);
+  if (existing.length >= 20) {
+    return res.status(400).json({ error: 'Maximum of 20 active API tokens reached. Revoke an unused token first.' });
+  }
+  const { raw, prefix, hash } = generateApiToken();
+  const info = db.createApiToken(req.user.id, name, prefix, hash, 'bookmarks');
+  const created = db.listApiTokensByUser(req.user.id).find((t) => t.id === Number(info.lastInsertRowid));
+  console.log(`[Token] Created API token '${name}' for ${req.user.username}`);
+  return res.status(201).json({ token: raw, meta: created });
+});
+
+router.delete('/tokens/:id', requireCookieSessionApi, (req, res) => {
+  const id = Number(req.params.id);
+  const info = db.deleteApiToken(id, req.user.id);
+  if (!info.changes) return res.status(404).json({ error: 'Token not found' });
+  console.log(`[Token] Revoked API token ID ${id} for ${req.user.username}`);
+  return res.json({ success: true, id });
+});
+
+// --- Browser Extension Auth Endpoints (Bearer Token Based) ---
+router.post('/ext/auth/login', (req, res) => {
+  const ip = getClientIp(req);
+  const limit = authLimiter.check(`ext-login:${ip}`);
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', limit.retryAfterSec);
+    return res.status(429).json({ error: `Too many login attempts. Try again in ${limit.retryAfterSec}s.` });
+  }
+
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+  const deviceName = String(req.body?.deviceName || 'Browser Extension').trim().slice(0, 60) || 'Browser Extension';
+
+  if (!username || !password) {
+    return res.status(400).json({ error: 'Username and password are required' });
+  }
+
+  const user = db.findUserByUsername(username);
+  if (!user || !bcrypt.compareSync(password, user.password)) {
+    console.log('[ExtAuth] Failed login for user:', username);
+    return res.status(401).json({ error: 'Invalid username or password' });
+  }
+
+  authLimiter.reset(`ext-login:${ip}`);
+  const { raw, prefix, hash } = generateApiToken();
+  db.createApiToken(user.id, deviceName, prefix, hash, 'bookmarks');
+  console.log(`[ExtAuth] Issued token '${deviceName}' for ${user.username}`);
+
+  return res.json({
+    token: raw,
+    user: sanitizeUser(user),
+    categories: db.getBookmarkCategories(user.id)
+  });
+});
+
+router.get('/ext/me', requireAuthApi, (req, res) => {
+  return res.json({
+    user: sanitizeUser(req.user),
+    categories: db.getBookmarkCategories(req.user.id),
+    serverTime: Date.now()
+  });
+});
+
+router.post('/ext/logout', requireAuthApi, (req, res) => {
+  if (req.apiTokenHash) {
+    db.deleteApiTokenByHash(req.apiTokenHash);
+    console.log(`[ExtAuth] Revoked extension token for ${req.user.username}`);
+  }
+  return res.json({ success: true });
+});
+
 // --- Bookmarks ---
 router.get('/bookmarks', requireAuthApi, (req, res) => {
-  const bookmarks = db.getBookmarksByUser(req.user.id);
-  res.json({ bookmarks });
+  let bookmarks = db.getBookmarksByUser(req.user.id);
+  const q = String(req.query?.q || '').trim().toLowerCase();
+  const category = String(req.query?.category || '').trim();
+  const visibility = String(req.query?.visibility || '').trim().toLowerCase();
+
+  if (category) {
+    bookmarks = bookmarks.filter((b) => (b.category || '').trim().toLowerCase() === category.toLowerCase());
+  }
+  if (visibility === 'public') {
+    bookmarks = bookmarks.filter((b) => b.is_public === 1 && b.is_protected === 0);
+  } else if (visibility === 'private') {
+    bookmarks = bookmarks.filter((b) => b.is_public === 0 && b.is_protected === 0);
+  } else if (visibility === 'vault') {
+    bookmarks = bookmarks.filter((b) => b.is_protected === 1);
+  }
+  if (q) {
+    bookmarks = bookmarks.filter(
+      (b) =>
+        (b.title || '').toLowerCase().includes(q) ||
+        (b.url || '').toLowerCase().includes(q) ||
+        (b.category || '').toLowerCase().includes(q)
+    );
+  }
+
+  const categories = db.getBookmarkCategories(req.user.id);
+  res.json({ bookmarks, categories });
+});
+
+router.get('/bookmarks/categories', requireAuthApi, (req, res) => {
+  res.json({ categories: db.getBookmarkCategories(req.user.id) });
+});
+
+router.get('/bookmarks/check', requireAuthApi, (req, res) => {
+  const url = normalizeUrl(req.query?.url);
+  if (!url || !isSafeHttpUrl(url)) {
+    return res.status(400).json({ error: 'Valid http(s) URL query param required' });
+  }
+  const existing = db.getBookmarkByUrl(req.user.id, url);
+  return res.json({ exists: Boolean(existing), bookmark: existing || null });
 });
 
 router.post('/preview-url', requireAuthApi, async (req, res) => {

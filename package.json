@@ -10,6 +10,7 @@
     "build": "vite build --config client/vite.config.js",
     "build:ext": "node scripts/sync-extensions.js",
     "build:firefox-zip": "node scripts/sync-extensions.js && npx web-ext build --source-dir extensions/firefox --artifacts-dir extensions/dist --overwrite-dest",
+    "backup": "node scripts/backup.js",
     "start": "node src/server.js",
     "test": "node --check src/server.js && node --check src/routes/api.js && node --check src/db.js && node --check src/security.js"
   },

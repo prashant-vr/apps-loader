@@ -66,6 +66,12 @@ const DashboardPage = () => {
   const [deleteAppTarget, setDeleteAppTarget] = useState(null);
   const [deleteBmTarget, setDeleteBmTarget] = useState(null);
 
+  // Bookmark filter & edit modal
+  const [bmFilter, setBmFilter] = useState('all'); // 'all' | 'public' | 'private' | 'vault'
+  const [editingBm, setEditingBm] = useState(null);
+  const [editBmForm, setEditBmForm] = useState({ url: '', title: '', icon: '', category: '', visibility: 'public' });
+  const importInputRef = useRef(null);
+
   // Bookmark form
   const [bmUrl, setBmUrl] = useState('');
   const [bmTitle, setBmTitle] = useState('');
@@ -102,14 +108,18 @@ const DashboardPage = () => {
 
   const filteredBookmarks = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return bookmarks;
-    return bookmarks.filter(
-      (b) =>
+    return bookmarks.filter((b) => {
+      if (bmFilter === 'public' && !(b.is_public === 1 && b.is_protected === 0)) return false;
+      if (bmFilter === 'private' && !(b.is_public === 0 && b.is_protected === 0)) return false;
+      if (bmFilter === 'vault' && b.is_protected !== 1) return false;
+      if (!q) return true;
+      return (
         (b.title || '').toLowerCase().includes(q) ||
         b.url.toLowerCase().includes(q) ||
         (b.category || '').toLowerCase().includes(q)
-    );
-  }, [bookmarks, search]);
+      );
+    });
+  }, [bookmarks, search, bmFilter]);
 
   const invalidateApps = () => {
     queryClient.invalidateQueries({ queryKey: ['apps'] });
@@ -180,6 +190,56 @@ const DashboardPage = () => {
     },
     onError: (err) => toast.error(err.message)
   });
+
+  const updateBmMutation = useMutation({
+    mutationFn: ({ id, payload }) => bookmarksApi.update(id, payload),
+    onSuccess: () => {
+      toast.success('Bookmark updated');
+      setEditingBm(null);
+      invalidateBookmarks();
+    },
+    onError: (err) => toast.error(err.message)
+  });
+
+  const importBmMutation = useMutation({
+    mutationFn: (payload) => bookmarksApi.importData(payload),
+    onSuccess: (res) => {
+      toast.success(`Imported ${res.imported} bookmark(s) (${res.skipped} duplicate(s) skipped)`);
+      if (importInputRef.current) importInputRef.current.value = '';
+      invalidateBookmarks();
+    },
+    onError: (err) => toast.error(err.message)
+  });
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      if (/\.json$/i.test(file.name)) {
+        const parsed = JSON.parse(text);
+        const list = Array.isArray(parsed) ? parsed : parsed?.bookmarks;
+        if (!Array.isArray(list)) throw new Error('JSON file must contain a bookmarks array.');
+        importBmMutation.mutate({ bookmarks: list });
+      } else {
+        importBmMutation.mutate({ html: text });
+      }
+    } catch (err) {
+      toast.error(err.message || 'Could not read import file');
+      if (importInputRef.current) importInputRef.current.value = '';
+    }
+  };
+
+  const openEditBookmark = (bm) => {
+    setEditingBm(bm);
+    setEditBmForm({
+      url: bm.url || '',
+      title: bm.title || '',
+      icon: bm.icon || '',
+      category: bm.category || '',
+      visibility: bm.is_protected ? 'vault' : bm.is_public ? 'public' : 'private'
+    });
+  };
 
   const savePinMutation = useMutation({
     mutationFn: (pin) => bookmarksApi.setPin(pin),
@@ -775,14 +835,77 @@ const DashboardPage = () => {
             </div>
 
             {/* Bookmarks List */}
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-2 space-y-4">
+              {/* Filter + Import/Export Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-base-100 border border-base-200 rounded-2xl p-3">
+                <div className="flex items-center gap-1 flex-wrap">
+                  {[
+                    { key: 'all', label: 'All' },
+                    { key: 'public', label: 'Public' },
+                    { key: 'private', label: 'Private' },
+                    { key: 'vault', label: 'Vault' }
+                  ].map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setBmFilter(f.key)}
+                      className={`btn btn-xs rounded-full ${bmFilter === f.key ? 'btn-primary' : 'btn-ghost'}`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept=".json,.html,.htm"
+                    className="hidden"
+                    onChange={handleImportFile}
+                  />
+                  {isApproved && (
+                    <button
+                      type="button"
+                      onClick={() => importInputRef.current?.click()}
+                      disabled={importBmMutation.isPending}
+                      className="btn btn-outline btn-xs gap-1"
+                      title="Import Chrome/Firefox HTML or JSON bookmarks"
+                    >
+                      {importBmMutation.isPending ? (
+                        <span className="loading loading-spinner loading-xs" />
+                      ) : (
+                        <UploadCloud className="w-3.5 h-3.5" />
+                      )}
+                      Import
+                    </button>
+                  )}
+                  <a
+                    href={bookmarksApi.exportUrl('json')}
+                    className="btn btn-ghost btn-xs gap-1"
+                    title="Export bookmarks as JSON"
+                  >
+                    <Download className="w-3.5 h-3.5" /> JSON
+                  </a>
+                  <a
+                    href={bookmarksApi.exportUrl('html')}
+                    className="btn btn-ghost btn-xs gap-1"
+                    title="Export bookmarks as Chrome/Firefox HTML"
+                  >
+                    <Download className="w-3.5 h-3.5" /> HTML
+                  </a>
+                </div>
+              </div>
+
               {bmLoading ? (
                 <CardGridSkeleton count={4} />
               ) : filteredBookmarks.length === 0 ? (
                 <div className="card bg-base-100 border-2 border-dashed border-base-300 rounded-2xl p-10 text-center space-y-2">
                   <Bookmark className="w-10 h-10 mx-auto text-base-content/30" />
-                  <h3 className="font-bold">No bookmarks yet</h3>
-                  <p className="text-xs text-base-content/60">Add your first link on the left.</p>
+                  <h3 className="font-bold">No bookmarks found</h3>
+                  <p className="text-xs text-base-content/60">
+                    {bmFilter !== 'all' ? 'Try switching the visibility filter.' : 'Add your first link or import Chrome/Firefox bookmarks.'}
+                  </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -824,14 +947,26 @@ const DashboardPage = () => {
                           )}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteBmTarget(bm)}
-                        className="btn btn-ghost btn-circle btn-xs text-error/70 hover:text-error hover:bg-error/10 shrink-0"
-                        title="Delete bookmark"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {isApproved && (
+                          <button
+                            type="button"
+                            onClick={() => openEditBookmark(bm)}
+                            className="btn btn-ghost btn-circle btn-xs"
+                            title="Edit bookmark"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setDeleteBmTarget(bm)}
+                          className="btn btn-ghost btn-circle btn-xs text-error/70 hover:text-error hover:bg-error/10"
+                          title="Delete bookmark"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -906,6 +1041,133 @@ const DashboardPage = () => {
         </div>
       )}
 
+      {/* Edit Bookmark Modal */}
+      {editingBm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !updateBmMutation.isPending) setEditingBm(null);
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const isProtected = editBmForm.visibility === 'vault';
+              const isPublic = editBmForm.visibility === 'public';
+              updateBmMutation.mutate({
+                id: editingBm.id,
+                payload: {
+                  url: editBmForm.url.trim(),
+                  title: editBmForm.title.trim(),
+                  icon: editBmForm.icon.trim(),
+                  category: editBmForm.category.trim(),
+                  isPublic,
+                  isProtected
+                }
+              });
+            }}
+            className="w-full max-w-md rounded-2xl bg-base-100 border border-base-300 shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Edit Bookmark</h3>
+              <button
+                type="button"
+                onClick={() => setEditingBm(null)}
+                className="btn btn-ghost btn-circle btn-xs"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <label className="form-control w-full">
+              <span className="label-text text-xs font-semibold uppercase tracking-wider text-base-content/60 mb-1">
+                URL
+              </span>
+              <input
+                type="url"
+                required
+                value={editBmForm.url}
+                onChange={(e) => setEditBmForm((f) => ({ ...f, url: e.target.value }))}
+                className="input input-bordered input-sm w-full"
+              />
+            </label>
+            <label className="form-control w-full">
+              <span className="label-text text-xs font-semibold uppercase tracking-wider text-base-content/60 mb-1">
+                Title
+              </span>
+              <input
+                type="text"
+                maxLength={120}
+                value={editBmForm.title}
+                onChange={(e) => setEditBmForm((f) => ({ ...f, title: e.target.value }))}
+                className="input input-bordered input-sm w-full"
+              />
+            </label>
+            <label className="form-control w-full">
+              <span className="label-text text-xs font-semibold uppercase tracking-wider text-base-content/60 mb-1">
+                Category
+              </span>
+              <input
+                type="text"
+                maxLength={40}
+                value={editBmForm.category}
+                onChange={(e) => setEditBmForm((f) => ({ ...f, category: e.target.value }))}
+                placeholder="e.g. Dev, Tools"
+                className="input input-bordered input-sm w-full"
+              />
+            </label>
+            <label className="form-control w-full">
+              <span className="label-text text-xs font-semibold uppercase tracking-wider text-base-content/60 mb-1">
+                Icon URL
+              </span>
+              <div className="flex items-center gap-2">
+                <img
+                  src={editBmForm.icon || '/icons/icon-192.png'}
+                  alt=""
+                  className="w-8 h-8 rounded-lg border border-base-300 object-contain bg-base-200 p-0.5 shrink-0"
+                  onError={(e) => {
+                    e.currentTarget.src = '/icons/icon-192.png';
+                  }}
+                />
+                <input
+                  type="text"
+                  value={editBmForm.icon}
+                  onChange={(e) => setEditBmForm((f) => ({ ...f, icon: e.target.value }))}
+                  placeholder="https://.../favicon.ico"
+                  className="input input-bordered input-sm w-full text-xs"
+                />
+              </div>
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {['public', 'private', 'vault'].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setEditBmForm((f) => ({ ...f, visibility: v }))}
+                  className={`btn btn-xs capitalize ${
+                    editBmForm.visibility === v
+                      ? v === 'vault'
+                        ? 'btn-error text-white'
+                        : 'btn-primary'
+                      : 'btn-outline border-base-300'
+                  }`}
+                >
+                  {v === 'vault' ? 'PIN Vault' : v}
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingBm(null)} className="btn btn-ghost btn-sm">
+                Cancel
+              </button>
+              <button type="submit" disabled={updateBmMutation.isPending} className="btn btn-primary btn-sm">
+                {updateBmMutation.isPending && <span className="loading loading-spinner loading-xs" />}
+                Save Bookmark
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       <ConfirmDialog
         open={Boolean(deleteAppTarget)}
         title={`Delete "${deleteAppTarget?.title || deleteAppTarget?.slug}"?`}
@@ -915,6 +1177,133 @@ const DashboardPage = () => {
         onCancel={() => setDeleteAppTarget(null)}
         onConfirm={() => deleteAppMutation.mutate(deleteAppTarget.slug)}
       />
+
+      {/* Edit Bookmark Modal */}
+      {editingBm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !updateBmMutation.isPending) setEditingBm(null);
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const isProtected = editBmForm.visibility === 'vault';
+              const isPublic = editBmForm.visibility === 'public';
+              updateBmMutation.mutate({
+                id: editingBm.id,
+                payload: {
+                  url: editBmForm.url.trim(),
+                  title: editBmForm.title.trim(),
+                  icon: editBmForm.icon.trim(),
+                  category: editBmForm.category.trim(),
+                  isPublic,
+                  isProtected
+                }
+              });
+            }}
+            className="w-full max-w-md rounded-2xl bg-base-100 border border-base-300 shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Edit Bookmark</h3>
+              <button
+                type="button"
+                onClick={() => setEditingBm(null)}
+                className="btn btn-ghost btn-circle btn-xs"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <label className="form-control w-full">
+              <span className="label-text text-xs font-semibold uppercase tracking-wider text-base-content/60 mb-1">
+                URL
+              </span>
+              <input
+                type="url"
+                required
+                value={editBmForm.url}
+                onChange={(e) => setEditBmForm((f) => ({ ...f, url: e.target.value }))}
+                className="input input-bordered input-sm w-full"
+              />
+            </label>
+            <label className="form-control w-full">
+              <span className="label-text text-xs font-semibold uppercase tracking-wider text-base-content/60 mb-1">
+                Title
+              </span>
+              <input
+                type="text"
+                maxLength={120}
+                value={editBmForm.title}
+                onChange={(e) => setEditBmForm((f) => ({ ...f, title: e.target.value }))}
+                className="input input-bordered input-sm w-full"
+              />
+            </label>
+            <label className="form-control w-full">
+              <span className="label-text text-xs font-semibold uppercase tracking-wider text-base-content/60 mb-1">
+                Category
+              </span>
+              <input
+                type="text"
+                maxLength={40}
+                value={editBmForm.category}
+                onChange={(e) => setEditBmForm((f) => ({ ...f, category: e.target.value }))}
+                placeholder="e.g. Dev, Tools"
+                className="input input-bordered input-sm w-full"
+              />
+            </label>
+            <label className="form-control w-full">
+              <span className="label-text text-xs font-semibold uppercase tracking-wider text-base-content/60 mb-1">
+                Icon URL
+              </span>
+              <div className="flex items-center gap-2">
+                <img
+                  src={editBmForm.icon || '/icons/icon-192.png'}
+                  alt=""
+                  className="w-8 h-8 rounded-lg border border-base-300 object-contain bg-base-200 p-0.5 shrink-0"
+                  onError={(e) => {
+                    e.currentTarget.src = '/icons/icon-192.png';
+                  }}
+                />
+                <input
+                  type="text"
+                  value={editBmForm.icon}
+                  onChange={(e) => setEditBmForm((f) => ({ ...f, icon: e.target.value }))}
+                  placeholder="https://.../favicon.ico"
+                  className="input input-bordered input-sm w-full text-xs"
+                />
+              </div>
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {['public', 'private', 'vault'].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setEditBmForm((f) => ({ ...f, visibility: v }))}
+                  className={`btn btn-xs capitalize ${
+                    editBmForm.visibility === v
+                      ? v === 'vault'
+                        ? 'btn-error text-white'
+                        : 'btn-primary'
+                      : 'btn-outline border-base-300'
+                  }`}
+                >
+                  {v === 'vault' ? 'PIN Vault' : v}
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingBm(null)} className="btn btn-ghost btn-sm">
+                Cancel
+              </button>
+              <button type="submit" disabled={updateBmMutation.isPending} className="btn btn-primary btn-sm">
+                {updateBmMutation.isPending && <span className="loading loading-spinner loading-xs" />}
+                Save Bookmark
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(deleteBmTarget)}

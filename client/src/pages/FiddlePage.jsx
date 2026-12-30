@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import CodeMirror from '@uiw/react-codemirror';
 import { html as htmlLang } from '@codemirror/lang-html';
@@ -25,7 +25,10 @@ import {
   X,
   Code2,
   Eye,
-  RotateCcw
+  RotateCcw,
+  Download,
+  Scissors,
+  LayoutTemplate
 } from 'lucide-react';
 import { toast } from 'sonner';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
@@ -34,6 +37,30 @@ import { useTheme } from '../hooks/useTheme.jsx';
 import { useAuth } from '../hooks/useAuth.jsx';
 
 const DRAFT_KEY = 'apps_loader_fiddle_draft_v2';
+
+const STARTER_TEMPLATES = {
+  blank: {
+    label: 'Blank',
+    title: 'Blank App',
+    html: '<main>\n  <h1>Hello World</h1>\n</main>',
+    css: 'body { font-family: system-ui, sans-serif; padding: 2rem; }',
+    js: ''
+  },
+  card: {
+    label: 'Glass Card',
+    title: 'Interactive Counter',
+    html: `<div class="card">\n  <h1>Hello from Apps Loader</h1>\n  <p>Edit HTML, CSS, or JS — live preview updates instantly.</p>\n  <button id="btn">Clicked 0 times</button>\n</div>`,
+    css: `body {\n  margin: 0;\n  min-height: 100vh;\n  display: grid;\n  place-items: center;\n  font-family: system-ui, sans-serif;\n  background: linear-gradient(135deg, #1e1b4b, #4f46e5);\n  color: #fff;\n}\n.card {\n  background: rgba(255, 255, 255, 0.1);\n  backdrop-filter: blur(12px);\n  border: 1px solid rgba(255, 255, 255, 0.2);\n  border-radius: 1rem;\n  padding: 2rem;\n  text-align: center;\n}\nbutton {\n  margin-top: 1rem;\n  padding: 0.65rem 1.25rem;\n  border: 0;\n  border-radius: 0.5rem;\n  background: #22d3ee;\n  color: #0f172a;\n  font-weight: 700;\n  cursor: pointer;\n}`,
+    js: `let count = 0;\nconst btn = document.getElementById('btn');\nbtn.addEventListener('click', () => {\n  count += 1;\n  btn.textContent = \`Clicked \${count} times\`;\n  console.log('Button clicked:', count);\n});`
+  },
+  canvas: {
+    label: 'Canvas Spark',
+    title: 'Canvas Animation',
+    html: '<canvas id="c"></canvas>',
+    css: 'body { margin: 0; overflow: hidden; background: #0f172a; } canvas { display: block; }',
+    js: `const canvas = document.getElementById('c');\nconst ctx = canvas.getContext('2d');\nconst resize = () => { canvas.width = innerWidth; canvas.height = innerHeight; };\nresize(); addEventListener('resize', resize);\nconst dots = Array.from({ length: 45 }, () => ({\n  x: Math.random() * innerWidth, y: Math.random() * innerHeight,\n  vx: (Math.random() - 0.5) * 1.6, vy: (Math.random() - 0.5) * 1.6\n}));\nconst tick = () => {\n  ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';\n  ctx.fillRect(0, 0, canvas.width, canvas.height);\n  dots.forEach((d) => {\n    d.x += d.vx; d.y += d.vy;\n    if (d.x < 0 || d.x > canvas.width) d.vx *= -1;\n    if (d.y < 0 || d.y > canvas.height) d.vy *= -1;\n    ctx.beginPath(); ctx.arc(d.x, d.y, 3, 0, Math.PI * 2);\n    ctx.fillStyle = '#22d3ee'; ctx.fill();\n  });\n  requestAnimationFrame(tick);\n};\ntick();`
+  }
+};
 
 const DEFAULT_HTML = `<div class="card">
   <h1>Hello from Apps Loader</h1>
@@ -186,6 +213,8 @@ const FiddlePage = () => {
   const [copiedAll, setCopiedAll] = useState(false);
   const [formatting, setFormatting] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [cursorInfo, setCursorInfo] = useState({ line: 1, col: 1 });
 
   const [viewport, setViewport] = useState('100%');
   const [srcdoc, setSrcdoc] = useState('');
@@ -434,6 +463,56 @@ const FiddlePage = () => {
     toast.info('Editor cleared');
   };
 
+  const hasInlineTagsInHtml = useMemo(
+    () =>
+      tab === 'html' &&
+      (/<style[^>]*>[\s\S]*?<\/style>/i.test(html) ||
+        /<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/i.test(html)),
+    [tab, html]
+  );
+
+  const handleSplitHtmlTags = () => {
+    const split = splitCombined(html);
+    setHtml(split.html);
+    setCss((prev) => [prev.trim(), split.css.trim()].filter(Boolean).join('\n\n'));
+    setJs((prev) => [prev.trim(), split.js.trim()].filter(Boolean).join('\n\n'));
+    setDirty(true);
+    toast.success('Split inline <style> and <script> into CSS & JS tabs!');
+  };
+
+  const handleDownloadHtml = () => {
+    const full = tab === 'combined' && combinedDirty ? combined : composeCombined({ html, css, js, title });
+    const blob = new Blob([full], { type: 'text/html;charset=utf-8' });
+    const dlUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = dlUrl;
+    a.download = `${currentSlug || 'fiddle'}.html`;
+    a.click();
+    URL.revokeObjectURL(dlUrl);
+    toast.success('Downloaded standalone HTML');
+  };
+
+  const applyTemplate = (key) => {
+    const tpl = STARTER_TEMPLATES[key];
+    if (!tpl) return;
+    setHtml(tpl.html);
+    setCss(tpl.css);
+    setJs(tpl.js);
+    if (!currentSlug) setTitle(tpl.title);
+    setCombinedDirty(false);
+    setTab('html');
+    setDirty(true);
+    toast.info(`Loaded "${tpl.label}" template`);
+  };
+
+  const handleBack = () => {
+    if (dirty) {
+      setLeaveConfirmOpen(true);
+    } else {
+      navigate('/dashboard');
+    }
+  };
+
   const extensions = useMemo(() => {
     if (tab === 'css') return [cssLang()];
     if (tab === 'js') return [jsLang({ jsx: false })];
@@ -480,6 +559,35 @@ const FiddlePage = () => {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {hasInlineTagsInHtml && (
+            <button
+              type="button"
+              onClick={handleSplitHtmlTags}
+              className="btn btn-secondary btn-outline btn-xs gap-1"
+              title="Extract inline <style> and <script> into CSS and JS tabs"
+            >
+              <Scissors className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Split Tags</span>
+            </button>
+          )}
+          <div className="dropdown dropdown-end">
+            <button type="button" tabIndex={0} className="btn btn-ghost btn-xs gap-1" title="Starter templates">
+              <LayoutTemplate className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Templates</span>
+            </button>
+            <ul
+              tabIndex={0}
+              className="dropdown-content menu bg-base-100 border border-base-300 rounded-xl z-40 mt-1 w-44 p-1 shadow-lg text-xs"
+            >
+              {Object.entries(STARTER_TEMPLATES).map(([key, tpl]) => (
+                <li key={key}>
+                  <button type="button" onClick={() => applyTemplate(key)}>
+                    {tpl.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
           <button
             type="button"
             onClick={handleFormat}
@@ -493,6 +601,14 @@ const FiddlePage = () => {
               <Sparkles className="w-3.5 h-3.5 text-primary" />
             )}
             <span className="hidden sm:inline">Format</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadHtml}
+            className="btn btn-ghost btn-xs btn-circle"
+            title="Download standalone .html"
+          >
+            <Download className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -523,6 +639,18 @@ const FiddlePage = () => {
           theme={isDark ? oneDark : 'light'}
           extensions={extensions}
           onChange={onEditorChange}
+          onUpdate={(update) => {
+            if (update.selectionSet || update.docChanged) {
+              const pos = update.state.selection.main.head;
+              const lineObj = update.state.doc.lineAt(pos);
+              const nextCol = pos - lineObj.from + 1;
+              setCursorInfo((prev) =>
+                prev.line === lineObj.number && prev.col === nextCol
+                  ? prev
+                  : { line: lineObj.number, col: nextCol }
+              );
+            }
+          }}
           basicSetup={{
             lineNumbers: true,
             foldGutter: true,
@@ -534,6 +662,23 @@ const FiddlePage = () => {
             tabSize: 2
           }}
         />
+      </div>
+
+      {/* Status Bar */}
+      <div className="h-6 px-3 border-t border-base-200 bg-base-200/50 text-[10.5px] font-mono text-base-content/60 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <span>
+            Ln {cursorInfo.line}, Col {cursorInfo.col}
+          </span>
+          <span>{activeValue.split('\n').length} lines</span>
+          <span className="hidden sm:inline">{activeValue.length} chars</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="uppercase text-primary font-bold">{tab === 'combined' ? 'HTML+' : tab}</span>
+          <span className={dirty ? 'text-warning font-semibold' : 'text-success'}>
+            {dirty ? '● Unsaved' : '✓ Saved'}
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -658,9 +803,14 @@ const FiddlePage = () => {
       {/* Studio Top Bar */}
       <header className="h-14 px-3 sm:px-4 border-b border-base-200 bg-base-100 flex items-center justify-between gap-2 shrink-0 safe-top">
         <div className="flex items-center gap-2 min-w-0">
-          <Link to="/dashboard" className="btn btn-ghost btn-sm btn-circle" title="Back to Dashboard">
+          <button
+            type="button"
+            onClick={handleBack}
+            className="btn btn-ghost btn-sm btn-circle"
+            title="Back to Dashboard"
+          >
             <ArrowLeft className="w-4 h-4" />
-          </Link>
+          </button>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="font-bold text-sm truncate max-w-[140px] sm:max-w-[260px]">{title}</span>
@@ -829,6 +979,21 @@ const FiddlePage = () => {
         loading={false}
         onCancel={() => setClearConfirmOpen(false)}
         onConfirm={handleClearAll}
+      />
+
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        title="Discard unsaved changes?"
+        description="You have unsaved edits in Code Studio. Leave without saving?"
+        confirmLabel="Leave"
+        confirmVariant="btn-warning"
+        loading={false}
+        onCancel={() => setLeaveConfirmOpen(false)}
+        onConfirm={() => {
+          setDirty(false);
+          setLeaveConfirmOpen(false);
+          navigate('/dashboard');
+        }}
       />
     </div>
   );

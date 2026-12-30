@@ -55,6 +55,7 @@ const readUserFromBearer = (req) => {
     provided: true,
     tokenId: record.token_id,
     tokenHash,
+    scope: record.scope || 'bookmarks',
     user: {
       id: record.id,
       username: record.username,
@@ -64,6 +65,12 @@ const readUserFromBearer = (req) => {
     }
   };
 };
+
+const isBookmarksScopeAllowedPath = (reqPath) =>
+  reqPath === '/health' ||
+  reqPath === '/preview-url' ||
+  reqPath.startsWith('/bookmarks') ||
+  reqPath.startsWith('/ext/');
 
 const readUserFromCookie = (req) => {
   // Never accept cookies from extension origins (prevents cross-extension CSRF)
@@ -82,6 +89,7 @@ export const optionalAuth = (req, _res, next) => {
       req.authMethod = 'token';
       req.apiTokenId = bearer.tokenId;
       req.apiTokenHash = bearer.tokenHash;
+      req.apiTokenScope = bearer.scope;
     } else {
       req.user = readUserFromCookie(req);
       req.authMethod = req.user ? 'cookie' : null;
@@ -99,10 +107,16 @@ export const requireAuthApi = (req, res, next) => {
       if (!bearer.user) {
         return res.status(401).json({ error: 'Invalid or revoked API token' });
       }
+      // Enforce Bearer token scope strictly (prevents extension tokens from accessing apps/fiddle/admin/PIN)
+      if (bearer.scope === 'bookmarks' && !isBookmarksScopeAllowedPath(req.path)) {
+        console.warn(`[Security] Blocked out-of-scope token (${bearer.scope}) on ${req.path}`);
+        return res.status(403).json({ error: 'API token scope does not permit access to this endpoint' });
+      }
       req.user = bearer.user;
       req.authMethod = 'token';
       req.apiTokenId = bearer.tokenId;
       req.apiTokenHash = bearer.tokenHash;
+      req.apiTokenScope = bearer.scope;
       return next();
     }
 

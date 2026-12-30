@@ -2,6 +2,7 @@
 /client/dist
 /apps
 /uploads
+/backups
 database.sqlite
 package-lock.json
 port.txt

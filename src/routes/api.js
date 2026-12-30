@@ -2,7 +2,6 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
-import bcrypt from 'bcryptjs';
 import * as db from '../db.js';
 import { UPLOADS_DIR } from '../config.js';
 import {
@@ -24,7 +23,11 @@ import {
   fetchUrlMetadata,
   parseFileContent,
   buildStandaloneHtml,
-  verifySameOrigin
+  verifySameOrigin,
+  hashSecret,
+  verifySecret,
+  parseNetscapeBookmarksHtml,
+  toNetscapeBookmarksHtml
 } from '../security.js';
 
 const router = express.Router();
@@ -135,7 +138,7 @@ router.get('/auth/me', optionalAuth, (req, res) => {
   res.json({ user: sanitizeUser(req.user) });
 });
 
-router.post('/auth/login', (req, res) => {
+router.post('/auth/login', async (req, res) => {
   const ip = getClientIp(req);
   const limit = authLimiter.check(`login:${ip}`);
   if (!limit.allowed) {
@@ -150,9 +153,15 @@ router.post('/auth/login', (req, res) => {
   }
 
   const user = db.findUserByUsername(username);
-  if (!user || !bcrypt.compareSync(password, user.password)) {
+  const check = user ? await verifySecret(password, user.password) : { valid: false, needsRehash: false };
+  if (!user || !check.valid) {
     console.log('[Auth] Login failed for user:', username);
     return res.status(401).json({ error: 'Invalid username or password' });
+  }
+
+  if (check.needsRehash) {
+    db.updateUserPassword(user.id, await hashSecret(password));
+    console.log('[Auth] Upgraded password hash to scrypt for:', username);
   }
 
   authLimiter.reset(`login:${ip}`);
@@ -162,7 +171,7 @@ router.post('/auth/login', (req, res) => {
   return res.json({ user: sanitizeUser(user) });
 });
 
-router.post('/auth/register', (req, res) => {
+router.post('/auth/register', async (req, res) => {
   const ip = getClientIp(req);
   const limit = authLimiter.check(`register:${ip}`);
   if (!limit.allowed) {
@@ -183,7 +192,7 @@ router.post('/auth/register', (req, res) => {
   }
 
   try {
-    const hashed = bcrypt.hashSync(password, 10);
+    const hashed = await hashSecret(password);
     const isApproved = db.getSetting('auto_approve') === '1' ? 1 : 0;
     const info = db.createUser(username, hashed, isApproved);
     const user = db.findUserById(info.lastInsertRowid);
@@ -430,7 +439,7 @@ router.delete('/tokens/:id', requireCookieSessionApi, (req, res) => {
 });
 
 // --- Browser Extension Auth Endpoints (Bearer Token Based) ---
-router.post('/ext/auth/login', (req, res) => {
+router.post('/ext/auth/login', async (req, res) => {
   const ip = getClientIp(req);
   const limit = authLimiter.check(`ext-login:${ip}`);
   if (!limit.allowed) {
@@ -447,9 +456,14 @@ router.post('/ext/auth/login', (req, res) => {
   }
 
   const user = db.findUserByUsername(username);
-  if (!user || !bcrypt.compareSync(password, user.password)) {
+  const check = user ? await verifySecret(password, user.password) : { valid: false, needsRehash: false };
+  if (!user || !check.valid) {
     console.log('[ExtAuth] Failed login for user:', username);
     return res.status(401).json({ error: 'Invalid username or password' });
+  }
+
+  if (check.needsRehash) {
+    db.updateUserPassword(user.id, await hashSecret(password));
   }
 
   authLimiter.reset(`ext-login:${ip}`);
@@ -521,6 +535,82 @@ router.get('/bookmarks/check', requireAuthApi, (req, res) => {
   }
   const existing = db.getBookmarkByUrl(req.user.id, url);
   return res.json({ exists: Boolean(existing), bookmark: existing || null });
+});
+
+// Export bookmarks (JSON or Chrome/Firefox Netscape HTML)
+router.get('/bookmarks/export', requireAuthApi, (req, res) => {
+  const format = String(req.query?.format || 'json').toLowerCase();
+  const bookmarks = db.getBookmarksByUser(req.user.id);
+  const stamp = new Date().toISOString().slice(0, 10);
+
+  if (format === 'html') {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="apps-loader-bookmarks-${stamp}.html"`);
+    return res.send(toNetscapeBookmarksHtml(bookmarks));
+  }
+
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="apps-loader-bookmarks-${stamp}.json"`);
+  return res.send(
+    JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        version: 1,
+        bookmarks: bookmarks.map((b) => ({
+          url: b.url,
+          title: b.title || '',
+          icon: b.icon || '',
+          category: b.category || '',
+          isPublic: b.is_public === 1,
+          isProtected: b.is_protected === 1
+        }))
+      },
+      null,
+      2
+    )
+  );
+});
+
+// Import bookmarks (JSON array or Chrome/Firefox Netscape HTML)
+router.post('/bookmarks/import', requireAuthApi, requireApprovalApi, (req, res) => {
+  let rawItems = [];
+  if (typeof req.body?.html === 'string' && req.body.html.trim()) {
+    rawItems = parseNetscapeBookmarksHtml(req.body.html);
+  } else if (Array.isArray(req.body?.bookmarks)) {
+    rawItems = req.body.bookmarks;
+  } else {
+    return res.status(400).json({ error: 'Provide either a bookmarks JSON array or Netscape HTML content.' });
+  }
+
+  const sanitized = [];
+  for (const item of rawItems.slice(0, 2000)) {
+    const url = normalizeUrl(item?.url);
+    if (!url || !isSafeHttpUrl(url)) continue;
+    const isProtected = item?.isProtected ? true : false;
+    const isPublic = isProtected ? false : Boolean(item?.isPublic);
+    const rawIcon = String(item?.icon || '').trim();
+    sanitized.push({
+      url,
+      title: String(item?.title || '').trim().slice(0, 120),
+      icon: rawIcon && isSafeHttpUrl(rawIcon) ? rawIcon : '',
+      category: String(item?.category || '').trim().slice(0, 40),
+      isPublic,
+      isProtected
+    });
+  }
+
+  if (sanitized.length === 0) {
+    return res.status(400).json({ error: 'No valid http(s) bookmarks found to import.' });
+  }
+
+  try {
+    const result = db.createBookmarksBulk(req.user.id, sanitized);
+    console.log(`[Bookmark] Imported ${result.imported} (skipped ${result.skipped}) for ${req.user.username}`);
+    return res.json({ success: true, ...result, total: sanitized.length });
+  } catch (err) {
+    console.error('[Bookmark] Import error:', err);
+    return res.status(500).json({ error: 'Failed to import bookmarks' });
+  }
 });
 
 router.post('/preview-url', requireAuthApi, async (req, res) => {
@@ -596,12 +686,12 @@ router.delete('/bookmarks/:id', requireAuthApi, (req, res) => {
 });
 
 // --- Vault PIN ---
-router.put('/settings/pin', requireAuthApi, (req, res) => {
+router.put('/settings/pin', requireAuthApi, async (req, res) => {
   const pin = String(req.body?.pin || '').trim();
   if (!/^\d{4,8}$/.test(pin)) {
     return res.status(400).json({ error: 'PIN must be 4 to 8 numeric digits.' });
   }
-  const hashed = bcrypt.hashSync(pin, 10);
+  const hashed = await hashSecret(pin);
   db.setUserPin(req.user.id, hashed);
   console.log(`[Pin] Updated PIN for ${req.user.username}`);
   return res.json({ success: true, hasPin: true });
@@ -613,7 +703,7 @@ router.delete('/settings/pin', requireAuthApi, (req, res) => {
   return res.json({ success: true, hasPin: false });
 });
 
-router.post('/verify-pin', optionalAuth, (req, res) => {
+router.post('/verify-pin', optionalAuth, async (req, res) => {
   const ip = getClientIp(req);
   const pin = String(req.body?.pin || '').trim();
   const username = String(req.body?.username || '').trim();
@@ -638,9 +728,13 @@ router.post('/verify-pin', optionalAuth, (req, res) => {
     return res.status(403).json({ error: 'No vault PIN configured for this account.' });
   }
 
-  const isValid = bcrypt.compareSync(pin, targetUser.pin);
-  if (!isValid) {
+  const check = await verifySecret(pin, targetUser.pin);
+  if (!check.valid) {
     return res.status(403).json({ error: 'Incorrect PIN' });
+  }
+
+  if (check.needsRehash) {
+    db.setUserPin(targetUser.id, await hashSecret(pin));
   }
 
   pinLimiter.reset(rateKey);

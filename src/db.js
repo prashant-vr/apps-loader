@@ -144,6 +144,11 @@ export const updateUserStatus = (userId, isApproved) => {
   return stmt.run(isApproved, userId);
 };
 
+export const updateUserPassword = (userId, hashedPassword) => {
+  const stmt = db.prepare('UPDATE users SET password = ? WHERE id = ?');
+  return stmt.run(hashedPassword, userId);
+};
+
 // --- App Functions ---
 export const createApp = (userId, slug, originalName, title) => {
   const stmt = db.prepare(
@@ -326,6 +331,36 @@ export const getBookmarkCategories = (userId) => {
     WHERE user_id = ? AND category IS NOT NULL AND TRIM(category) != ''
     ORDER BY category COLLATE NOCASE ASC
   `).all(userId).map((r) => r.category.trim());
+};
+
+export const createBookmarksBulk = (userId, items) => {
+  const insert = db.prepare(
+    'INSERT INTO bookmarks (user_id, url, title, icon, category, is_public, is_protected) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  const existsStmt = db.prepare('SELECT id FROM bookmarks WHERE user_id = ? AND (url = ? OR url = ?) LIMIT 1');
+  let imported = 0;
+  let skipped = 0;
+
+  const runTx = db.transaction((list) => {
+    for (const item of list) {
+      const clean = item.url.trim();
+      const alt = clean.endsWith('/') ? clean.slice(0, -1) : `${clean}/`;
+      if (existsStmt.get(userId, clean, alt)) {
+        skipped += 1;
+        continue;
+      }
+      insert.run(userId, clean, item.title, item.icon, item.category, item.isPublic ? 1 : 0, item.isProtected ? 1 : 0);
+      imported += 1;
+    }
+  });
+
+  runTx(items);
+  if (imported > 0) invalidateCache([CACHE_KEYS.PUBLIC_BOOKMARKS]);
+  return { imported, skipped };
+};
+
+export const backupDatabase = async (destPath) => {
+  return db.backup(destPath);
 };
 
 // --- API Token Functions (Store SHA-256 hash only) ---

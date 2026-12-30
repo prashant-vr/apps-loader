@@ -1,7 +1,100 @@
 import path from 'path';
+import crypto from 'crypto';
 import dns from 'dns/promises';
 import net from 'net';
+import bcrypt from 'bcryptjs';
 import { APPS_DIR } from './config.js';
+
+// --- Async Password & PIN Hashing (scrypt, with legacy bcrypt compatibility) ---
+const SCRYPT_KEYLEN = 64;
+
+const scryptAsync = (plain, salt, keylen) =>
+  new Promise((resolve, reject) => {
+    crypto.scrypt(plain, salt, keylen, { N: 16384, r: 8, p: 1 }, (err, derived) => {
+      if (err) reject(err);
+      else resolve(derived);
+    });
+  });
+
+export const hashSecret = async (plain) => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = await scryptAsync(String(plain), salt, SCRYPT_KEYLEN);
+  return `scrypt$${salt}$${derived.toString('hex')}`;
+};
+
+export const verifySecret = async (plain, stored) => {
+  if (!plain || !stored || typeof stored !== 'string') {
+    return { valid: false, needsRehash: false };
+  }
+  if (stored.startsWith('scrypt$')) {
+    const parts = stored.split('$');
+    if (parts.length !== 3) return { valid: false, needsRehash: false };
+    const [, salt, hexHash] = parts;
+    const expected = Buffer.from(hexHash, 'hex');
+    const derived = await scryptAsync(String(plain), salt, expected.length);
+    const valid = expected.length === derived.length && crypto.timingSafeEqual(expected, derived);
+    return { valid, needsRehash: false };
+  }
+  // Legacy bcrypt hash support (auto-upgrades to scrypt on next successful login/check)
+  const valid = await bcrypt.compare(String(plain), stored);
+  return { valid, needsRehash: valid };
+};
+
+// --- Netscape Bookmark HTML Import / Export Helpers ---
+export const parseNetscapeBookmarksHtml = (rawHtml) => {
+  const results = [];
+  const text = String(rawHtml || '');
+  const anchorRegex = /<a\s+([^>]*?)>([\s\S]*?)<\/a>/gi;
+  const categoryStack = [];
+
+  // Track <H3> folders and </DL> pops in document order
+  const tokenRegex = /<h3[^>]*>([\s\S]*?)<\/h3>|<\/dl>|<a\s+([^>]*?)>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match[1] !== undefined) {
+      const folderName = match[1].replace(/<[^>]*>/g, '').trim().slice(0, 40);
+      categoryStack.push(folderName);
+    } else if (match[0].toLowerCase() === '</dl>') {
+      if (categoryStack.length > 0) categoryStack.pop();
+    } else if (match[2] !== undefined) {
+      const attrs = match[2];
+      const hrefMatch = attrs.match(/\bhref=["']([^"']+)["']/i);
+      const iconMatch = attrs.match(/\bicon=["']([^"']+)["']/i);
+      if (!hrefMatch) continue;
+      const url = hrefMatch[1].trim();
+      const title = (match[3] || '').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').trim().slice(0, 120);
+      const icon = iconMatch && /^https?:\/\//i.test(iconMatch[1]) ? iconMatch[1].trim() : '';
+      const category = categoryStack.length > 0 ? categoryStack[categoryStack.length - 1] : '';
+      results.push({ url, title, icon, category, isPublic: false, isProtected: false });
+      if (results.length >= 2000) break;
+    }
+  }
+  void anchorRegex;
+  return results;
+};
+
+export const toNetscapeBookmarksHtml = (bookmarks) => {
+  const items = (bookmarks || [])
+    .map((bm) => {
+      const url = escapeHtml(bm.url);
+      const title = escapeHtml(bm.title || bm.url);
+      const iconAttr = bm.icon && /^https?:\/\//i.test(bm.icon) ? ` ICON="${escapeHtml(bm.icon)}"` : '';
+      const tagsAttr = bm.category ? ` TAGS="${escapeHtml(bm.category)}"` : '';
+      const addDate = bm.created_at ? Math.floor(new Date(bm.created_at).getTime() / 1000) || 0 : 0;
+      return `    <DT><A HREF="${url}" ADD_DATE="${addDate}"${iconAttr}${tagsAttr}>${title}</A>`;
+    })
+    .join('\n');
+
+  return `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<!-- Exported by Apps Loader -->
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+<TITLE>Apps Loader Bookmarks</TITLE>
+<H1>Apps Loader Bookmarks</H1>
+<DL><p>
+${items}
+</DL><p>
+`;
+};
 
 // --- HTML & Slug Helpers ---
 export const escapeHtml = (str) =>
@@ -253,6 +346,7 @@ export const setSecurityHeaders = (req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   if (!req.path.startsWith('/sites')) {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Content-Security-Policy', "object-src 'none'; base-uri 'self'; frame-ancestors 'self'");
   }
   next();
 };

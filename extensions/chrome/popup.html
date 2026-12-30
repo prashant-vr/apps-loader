@@ -16,12 +16,19 @@
       </div>
     </div>
     <div class="header-actions">
+      <button type="button" id="openSidebarBtn" class="icon-btn hidden" title="Open Sidebar Panel" aria-label="Open Sidebar">▤</button>
       <button type="button" id="openDashboardBtn" class="icon-btn" title="Open Dashboard" aria-label="Open Dashboard">↗</button>
       <button type="button" id="toggleSettingsBtn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
     </div>
   </header>
 
   <div id="statusBar" class="status-bar hidden" role="status"></div>
+
+  <!-- Optional Host Permission Prompt (especially for Firefox MV3) -->
+  <div id="permissionBanner" class="perm-banner hidden">
+    <span>Allow access to <strong id="permOriginLabel"></strong> so the extension can sync bookmarks.</span>
+    <button type="button" id="grantPermissionBtn" class="btn btn-primary btn-sm">Allow Access</button>
+  </div>
 
   <!-- Settings View -->
   <section id="settingsView" class="panel hidden">
@@ -42,8 +49,8 @@
     </div>
   </section>
 
-  <!-- Auth View -->
-  <section id="authView" class="panel hidden">
+  <!-- Auth View (Visible by default so popup is NEVER blank) -->
+  <section id="authView" class="panel">
     <div class="tabs">
       <button type="button" id="authTabLogin" class="tab active">Sign In</button>
       <button type="button" id="authTabToken" class="tab">API Token</button>

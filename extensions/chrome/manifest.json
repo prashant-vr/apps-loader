@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Apps Loader Bookmarks",
-  "version": "1.0.0",
-  "description": "Save, categorize, and search bookmarks in Apps Loader (apps-loader.logicmesh.ovh) directly from Chrome.",
+  "version": "1.1.0",
+  "description": "Save, categorize, and search bookmarks in Apps Loader (apps-loader.logicmesh.ovh) directly from Chrome popup or side panel.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -18,10 +18,13 @@
       "48": "icons/icon-48.png"
     }
   },
+  "side_panel": {
+    "default_path": "popup.html?mode=sidebar"
+  },
   "background": {
     "service_worker": "background.js"
   },
-  "permissions": ["activeTab", "storage", "contextMenus"],
+  "permissions": ["activeTab", "tabs", "storage", "contextMenus", "sidePanel"],
   "host_permissions": ["https://apps-loader.logicmesh.ovh/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "commands": {

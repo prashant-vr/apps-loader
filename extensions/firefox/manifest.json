@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Apps Loader Bookmarks",
-  "version": "1.0.0",
-  "description": "Save, categorize, and search bookmarks in Apps Loader (apps-loader.logicmesh.ovh) directly from Firefox.",
+  "version": "1.1.0",
+  "description": "Save, categorize, and search bookmarks in Apps Loader (apps-loader.logicmesh.ovh) directly from Firefox popup or sidebar.",
   "browser_specific_settings": {
     "gecko": {
       "id": "apps-loader@logicmesh.ovh",
-      "strict_min_version": "121.0"
+      "strict_min_version": "109.0"
     }
   },
   "icons": {
@@ -24,10 +24,18 @@
       "48": "icons/icon-48.png"
     }
   },
+  "sidebar_action": {
+    "default_panel": "popup.html?mode=sidebar",
+    "default_title": "Apps Loader",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
   "background": {
     "scripts": ["background.js"]
   },
-  "permissions": ["activeTab", "storage", "contextMenus"],
+  "permissions": ["activeTab", "tabs", "storage", "contextMenus"],
   "host_permissions": ["https://apps-loader.logicmesh.ovh/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "commands": {
@@ -36,6 +44,12 @@
         "default": "Alt+Shift+B"
       },
       "description": "Open Apps Loader bookmark popup"
+    },
+    "_execute_sidebar_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
+      "description": "Toggle Apps Loader sidebar"
     }
   }
 }

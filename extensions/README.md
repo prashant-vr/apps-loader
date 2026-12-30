@@ -1,6 +1,6 @@
 # Apps Loader Browser Extensions (Chrome & Firefox)
 
-Pre-configured for **`https://apps-loader.logicmesh.ovh`** (changeable in the extension's ⚙ Settings).
+Pre-configured for **`https://apps-loader.logicmesh.ovh`** (editable in Settings ⚙).
 
 ## Syncing Shared Files
 Whenever you edit files in `extensions/shared/`, run:
@@ -9,26 +9,33 @@ npm run build:ext
 ```
 This copies `popup.html`, `popup.css`, `popup.js`, `background.js`, and `icons/` into both `extensions/chrome/` and `extensions/firefox/`.
 
-## Install in Chrome / Brave / Edge
-1. Open `chrome://extensions`
-2. Enable **Developer mode** (top right)
-3. Click **Load unpacked**
-4. Select the `extensions/chrome` folder
-
-## Install in Firefox
+## Install in Firefox (Popup + Sidebar)
 1. Open `about:debugging#/runtime/this-firefox`
 2. Click **Load Temporary Add-on...**
 3. Select `extensions/firefox/manifest.json`
+4. **If you already loaded it earlier**: click **Reload** next to *Apps Loader Bookmarks* so the new `background.js`, `popup.*`, and `sidebar_action` load cleanly!
+5. Open the **Sidebar** with **`Alt+Shift+L`** (or the `▤` icon inside the popup, or View → Sidebar → Apps Loader, or right-click → **Open Apps Loader Sidebar**).
 
-*(For permanent installation in Firefox, zip the contents of `extensions/firefox/` and submit it as an unlisted self-distributed add-on on `addons.mozilla.org`.)*
+### Firefox Tip: Host Permissions
+Firefox MV3 may prompt you to allow access to `apps-loader.logicmesh.ovh`. Click the **"Allow Access"** button if shown in the popup/sidebar banner (or go to `about:addons` → Apps Loader Bookmarks → **Permissions** and enable access to `https://apps-loader.logicmesh.ovh/*`).
+
+### Firefox Debugging
+If anything doesn't respond, open `about:debugging#/runtime/this-firefox` → click **Inspect** next to *Apps Loader Bookmarks* to view Console logs.
+
+## Install in Chrome / Brave / Edge (Popup + Side Panel)
+1. Open `chrome://extensions`
+2. Enable **Developer mode**
+3. Click **Load unpacked** → select `extensions/chrome`
+4. Click the `▤` button inside the popup (or right-click → **Open Apps Loader Sidebar**) to open the Chrome Side Panel.
 
 ## Authentication
-- **Option A (Quickest)**: Sign in with your username and password directly inside the popup — it creates a dedicated revocable API token (`alb_...`) automatically.
-- **Option B (Recommended for shared machines)**: Go to `https://apps-loader.logicmesh.ovh/dashboard` → **Bookmarks** → **Extension API Tokens**, create a token, copy it once, and paste it under the **API Token** tab in the extension.
+- **Option A**: Sign in directly with your username & password inside the popup or sidebar — mints a revocable `alb_...` API token automatically.
+- **Option B**: Create a token in `https://apps-loader.logicmesh.ovh/dashboard` → **Bookmarks** → **Extension API Tokens** and paste it under the **API Token** tab.
 
 ## Shortcuts & Features
-- **`Alt+Shift+B`** opens the bookmark popup on the current tab.
-- **Right-click** any page or link → **Save page / link to Apps Loader**.
-- Automatically detects if the current URL is already saved and lets you **Update** or **Delete** it.
-- Supports **Public**, **Private**, and **PIN Vault** visibility plus category chips.
-- Uses **Bearer API tokens** (SHA-256 hashed on the server, never cookies) so cross-site CSRF is impossible.
+- **`Alt+Shift+B`** — Open bookmark popup
+- **`Alt+Shift+L`** — Toggle Firefox Sidebar
+- **Right-click** page/frame/selection → **Save page to Apps Loader**
+- **Right-click** link → **Save link to Apps Loader**
+- **Sidebar mode** automatically follows your active tab as you browse
+- Uses **Bearer API tokens** (SHA-256 hashed in SQLite, zero cookies)

@@ -1,4 +1,4 @@
-// Cross-browser MV3 popup script (Chrome & Firefox)
+// Cross-browser MV3 popup & sidebar script (Chrome & Firefox)
 // Pure functional ES6, native fetch, zero innerHTML with untrusted data.
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -8,6 +8,11 @@ const STORAGE_KEYS = {
   token: 'appsLoaderToken',
   username: 'appsLoaderUsername'
 };
+
+const isSidebarMode = new URLSearchParams(window.location.search).get('mode') === 'sidebar';
+if (isSidebarMode) {
+  document.body.classList.add('sidebar-mode');
+}
 
 const state = {
   serverUrl: DEFAULT_SERVER_URL,
@@ -48,8 +53,9 @@ const getHostLabel = (url) => {
   }
 };
 
-const showStatus = (message, type = 'success', autoHideMs = 3000) => {
+const showStatus = (message, type = 'success', autoHideMs = 3200) => {
   const bar = $('statusBar');
+  if (!bar) return;
   bar.textContent = message;
   bar.className = `status-bar ${type}`;
   if (autoHideMs > 0) {
@@ -60,7 +66,28 @@ const showStatus = (message, type = 'success', autoHideMs = 3000) => {
   }
 };
 
-const hideStatus = () => $('statusBar').classList.add('hidden');
+const hideStatus = () => $('statusBar')?.classList.add('hidden');
+
+const checkHostPermission = async (origin) => {
+  if (!ext?.permissions?.contains) return true;
+  try {
+    return await ext.permissions.contains({ origins: [`${origin}/*`] });
+  } catch {
+    return true;
+  }
+};
+
+const updatePermissionBanner = async () => {
+  const banner = $('permissionBanner');
+  if (!banner) return;
+  const hasPerm = await checkHostPermission(state.serverUrl);
+  if (hasPerm) {
+    banner.classList.add('hidden');
+  } else {
+    $('permOriginLabel').textContent = getHostLabel(state.serverUrl);
+    banner.classList.remove('hidden');
+  }
+};
 
 const apiFetch = async (path, options = {}) => {
   const { method = 'GET', body, token = state.token } = options;
@@ -68,17 +95,28 @@ const apiFetch = async (path, options = {}) => {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
-  const res = await fetch(`${state.serverUrl}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    cache: 'no-store'
-  });
+  let res;
+  try {
+    res = await fetch(`${state.serverUrl}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: 'no-store'
+    });
+  } catch (networkErr) {
+    const err = new Error(`Network error reaching ${getHostLabel(state.serverUrl)}. Check server URL & permissions.`);
+    err.cause = networkErr;
+    throw err;
+  }
 
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json() : null;
   if (!res.ok) {
-    const err = new Error(data?.error || `Request failed (${res.status})`);
+    const fallbackMsg =
+      res.status === 404
+        ? `API endpoint not found (${path}). Ensure latest backend is deployed on ${getHostLabel(state.serverUrl)}.`
+        : `Request failed (${res.status})`;
+    const err = new Error(data?.error || fallbackMsg);
     err.status = res.status;
     throw err;
   }
@@ -86,7 +124,7 @@ const apiFetch = async (path, options = {}) => {
 };
 
 const setBadge = async (saved) => {
-  if (!state.activeTabId || !ext.action?.setBadgeText) return;
+  if (!state.activeTabId || !ext?.action?.setBadgeText) return;
   try {
     await ext.action.setBadgeText({ tabId: state.activeTabId, text: saved ? '✓' : '' });
     if (saved && ext.action.setBadgeBackgroundColor) {
@@ -98,8 +136,7 @@ const setBadge = async (saved) => {
 };
 
 const requestHostPermissionIfNeeded = async (origin) => {
-  if (origin === DEFAULT_SERVER_URL) return true;
-  if (!ext.permissions?.request) return true;
+  if (!ext?.permissions?.request) return true;
   try {
     return await ext.permissions.request({ origins: [`${origin}/*`] });
   } catch {
@@ -165,27 +202,6 @@ const updateSavedBanner = (bookmark) => {
   setBadge(Boolean(bookmark));
 };
 
-const loadActiveTab = async () => {
-  try {
-    const tabs = await ext.tabs.query({ active: true, currentWindow: true });
-    const tab = tabs && tabs[0];
-    if (!tab) return;
-    state.activeTabId = tab.id;
-    const url = tab.url || '';
-    if (isSafeHttpUrl(url)) {
-      $('bmUrl').value = url;
-      $('bmTitle').value = tab.title || '';
-      if (tab.favIconUrl && isSafeHttpUrl(tab.favIconUrl)) {
-        state.activeFavicon = tab.favIconUrl;
-        $('bmIconPreview').src = tab.favIconUrl;
-      }
-      await checkCurrentUrl(url);
-    }
-  } catch (err) {
-    console.error('[Popup] Could not read active tab:', err);
-  }
-};
-
 const checkCurrentUrl = async (url) => {
   if (!state.token || !isSafeHttpUrl(url)) return;
   try {
@@ -207,6 +223,36 @@ const checkCurrentUrl = async (url) => {
       await clearSession();
       showStatus('Session expired or token revoked. Sign in again.', 'error', 0);
     }
+  }
+};
+
+const loadActiveTab = async () => {
+  try {
+    const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs && tabs[0];
+    if (!tab) return;
+    state.activeTabId = tab.id;
+    const url = tab.url || '';
+    if (isSafeHttpUrl(url)) {
+      $('bmUrl').value = url;
+      $('bmTitle').value = tab.title || '';
+      if (tab.favIconUrl && isSafeHttpUrl(tab.favIconUrl)) {
+        state.activeFavicon = tab.favIconUrl;
+        $('bmIconPreview').src = tab.favIconUrl;
+      } else {
+        state.activeFavicon = '';
+        $('bmIconPreview').src = 'icons/icon-32.png';
+      }
+      await checkCurrentUrl(url);
+    } else {
+      $('bmUrl').value = '';
+      $('bmTitle').value = '';
+      state.activeFavicon = '';
+      $('bmIconPreview').src = 'icons/icon-32.png';
+      updateSavedBanner(null);
+    }
+  } catch (err) {
+    console.error('[Popup] Could not read active tab:', err);
   }
 };
 
@@ -260,6 +306,20 @@ const renderBookmarksList = (list) => {
     link.appendChild(titleEl);
     link.appendChild(subEl);
 
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'icon-btn';
+    copyBtn.title = 'Copy URL';
+    copyBtn.textContent = '⧉';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(bm.url);
+        showStatus('Link copied');
+      } catch {
+        showStatus('Could not copy link', 'error');
+      }
+    });
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'icon-btn';
@@ -279,6 +339,7 @@ const renderBookmarksList = (list) => {
 
     row.appendChild(img);
     row.appendChild(link);
+    row.appendChild(copyBtn);
     row.appendChild(delBtn);
     container.appendChild(row);
   });
@@ -317,48 +378,110 @@ const clearSession = async () => {
   showView('auth');
 };
 
-const init = async () => {
-  const saved = await ext.storage.local.get([
-    STORAGE_KEYS.serverUrl,
-    STORAGE_KEYS.token,
-    STORAGE_KEYS.username
-  ]);
-
-  state.serverUrl = saved[STORAGE_KEYS.serverUrl] || DEFAULT_SERVER_URL;
-  state.token = saved[STORAGE_KEYS.token] || '';
-  state.username = saved[STORAGE_KEYS.username] || '';
-
-  $('serverUrlInput').value = state.serverUrl;
-  $('serverBadge').textContent = getHostLabel(state.serverUrl);
-  $('bmIconPreview').addEventListener('error', () => {
-    $('bmIconPreview').src = 'icons/icon-32.png';
-  });
-
-  if (!state.token) {
-    showView('auth');
-    return;
+// In Sidebar mode, auto-follow active tab switches & page loads
+const attachSidebarTabListeners = () => {
+  if (!isSidebarMode || !ext?.tabs) return;
+  if (ext.tabs.onActivated) {
+    ext.tabs.onActivated.addListener(() => {
+      if (state.token && !$('mainView').classList.contains('hidden')) {
+        loadActiveTab();
+      }
+    });
   }
+  if (ext.tabs.onUpdated) {
+    ext.tabs.onUpdated.addListener((tabId, changeInfo) => {
+      if (tabId === state.activeTabId && changeInfo.status === 'complete' && state.token) {
+        loadActiveTab();
+      }
+    });
+  }
+};
 
+const init = async () => {
   try {
-    const me = await apiFetch('/api/ext/me');
-    state.username = me.user?.username || state.username;
-    $('accountName').textContent = state.username;
-    $('accountBox').classList.remove('hidden');
-    renderCategories(me.categories || []);
-    showView('main');
-    await loadActiveTab();
-  } catch (err) {
-    if (err.status === 401) {
-      await clearSession();
-      showStatus('Token invalid or revoked. Please sign in again.', 'error', 0);
-    } else {
-      showView('auth');
-      showStatus(`Could not reach server: ${err.message}`, 'error', 0);
+    // Show "Open Sidebar" button in popup mode when browser supports sidebar/sidePanel
+    if (!isSidebarMode && (ext?.sidebarAction?.open || ext?.sidePanel?.open)) {
+      $('openSidebarBtn').classList.remove('hidden');
     }
+
+    $('bmIconPreview').addEventListener('error', () => {
+      $('bmIconPreview').src = 'icons/icon-32.png';
+    });
+
+    const saved = await ext.storage.local.get([
+      STORAGE_KEYS.serverUrl,
+      STORAGE_KEYS.token,
+      STORAGE_KEYS.username
+    ]);
+
+    state.serverUrl = saved?.[STORAGE_KEYS.serverUrl] || DEFAULT_SERVER_URL;
+    state.token = saved?.[STORAGE_KEYS.token] || '';
+    state.username = saved?.[STORAGE_KEYS.username] || '';
+
+    $('serverUrlInput').value = state.serverUrl;
+    $('serverBadge').textContent = getHostLabel(state.serverUrl);
+
+    await updatePermissionBanner();
+    attachSidebarTabListeners();
+
+    if (!state.token) {
+      showView('auth');
+      return;
+    }
+
+    try {
+      const me = await apiFetch('/api/ext/me');
+      state.username = me.user?.username || state.username;
+      $('accountName').textContent = state.username;
+      $('accountBox').classList.remove('hidden');
+      renderCategories(me.categories || []);
+      showView('main');
+      await loadActiveTab();
+    } catch (err) {
+      if (err.status === 401) {
+        await clearSession();
+        showStatus('Token invalid or revoked. Please sign in again.', 'error', 0);
+      } else {
+        showView('auth');
+        showStatus(err.message, 'error', 0);
+      }
+    }
+  } catch (fatalErr) {
+    console.error('[Popup] Init error:', fatalErr);
+    showView('auth');
+    showStatus(`Extension init warning: ${fatalErr.message || fatalErr}`, 'error', 0);
   }
 };
 
 // --- Event Listeners ---
+$('openSidebarBtn').addEventListener('click', async () => {
+  try {
+    if (ext.sidebarAction?.open) {
+      await ext.sidebarAction.open();
+      window.close();
+    } else if (ext.sidePanel?.open) {
+      const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+      if (tabs?.[0]?.windowId) {
+        await ext.sidePanel.open({ windowId: tabs[0].windowId });
+        window.close();
+      }
+    }
+  } catch (err) {
+    showStatus(`Could not open sidebar: ${err.message}`, 'error');
+  }
+});
+
+$('grantPermissionBtn').addEventListener('click', async () => {
+  const granted = await requestHostPermissionIfNeeded(state.serverUrl);
+  if (granted) {
+    await updatePermissionBanner();
+    showStatus('Permission granted!');
+    if (state.token) init();
+  } else {
+    showStatus('Permission was declined.', 'error');
+  }
+});
+
 $('openDashboardBtn').addEventListener('click', () => {
   ext.tabs.create({ url: `${state.serverUrl}/dashboard` });
 });
@@ -388,6 +511,7 @@ $('saveSettingsBtn').addEventListener('click', async () => {
     state.serverUrl = nextOrigin;
     await ext.storage.local.set({ [STORAGE_KEYS.serverUrl]: nextOrigin });
     $('serverBadge').textContent = getHostLabel(nextOrigin);
+    await updatePermissionBanner();
     showStatus('Server URL updated');
     showView(state.token ? 'main' : 'auth');
   } catch (err) {

@@ -1,30 +1,46 @@
 {
   "name": "apps-loader",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "version": "2.0.0",
+  "description": "Self-hosted static HTML app loader, CodeMirror studio, and bookmark vault PWA",
+  "main": "src/server.js",
+  "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "nodemon src/server.js -e js,ejs",
-    "build:css": "npx @tailwindcss/cli -i ./src/input.css -o ./public/style.css --minify",
-    "dev:css": "npx @tailwindcss/cli -i ./src/input.css -o ./public/style.css --watch"
+    "dev": "vite --config client/vite.config.js",
+    "dev:server": "node --watch src/server.js",
+    "build": "vite build --config client/vite.config.js",
+    "start": "node src/server.js",
+    "test": "node --check src/server.js && node --check src/routes/api.js && node --check src/db.js && node --check src/security.js"
   },
   "author": "",
   "license": "ISC",
-  "type": "module",
   "dependencies": {
-    "@tailwindcss/cli": "^4.2.1",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^12.5.0",
     "cookie-parser": "^1.4.7",
-    "daisyui": "^5.7.40",
-    "ejs": "^3.1.10",
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
     "keyv": "^5.6.0",
     "multer": "^2.0.2"
   },
   "devDependencies": {
-    "tailwindcss": "^4.2.1"
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.11",
+    "@codemirror/lang-javascript": "^6.2.4",
+    "@codemirror/theme-one-dark": "^6.1.3",
+    "@tailwindcss/vite": "^4.2.1",
+    "@tanstack/react-query": "^5.90.0",
+    "@uiw/react-codemirror": "^4.25.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "cmdk": "^1.1.1",
+    "daisyui": "^5.7.40",
+    "lucide-react": "^0.544.0",
+    "prettier": "^3.6.2",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "react-resizable-panels": "^3.0.6",
+    "react-router-dom": "^7.8.2",
+    "sonner": "^2.0.7",
+    "tailwindcss": "^4.2.1",
+    "vite": "^7.1.0"
   }
 }

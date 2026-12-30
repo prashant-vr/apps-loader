@@ -5,13 +5,8 @@ const db = new Database('database.sqlite');
 const cache = new Keyv();
 
 // --- OPTIMIZATIONS ---
-// 1. WAL Mode: Concurrency boost (read while write)
 db.pragma('journal_mode = WAL');
-
-// 2. Synchronous Normal: High performance with safe writes
 db.pragma('synchronous = NORMAL');
-
-// 3. Cache Size: 64MB memory cache
 db.pragma('cache_size = 64000');
 
 // --- CACHE KEYS ---
@@ -20,14 +15,10 @@ const CACHE_KEYS = {
   PUBLIC_BOOKMARKS: 'public_bookmarks'
 };
 
-// --- Cache Invalidation Helper ---
 const invalidateCache = async (keys) => {
   try {
-    if (Array.isArray(keys)) {
-      for (const k of keys) await cache.delete(k);
-    } else {
-      await cache.delete(keys);
-    }
+    const list = Array.isArray(keys) ? keys : [keys];
+    for (const k of list) await cache.delete(k);
   } catch (err) {
     console.error('[Cache] Error invalidating cache:', err.message);
   }
@@ -51,6 +42,7 @@ db.exec(`
     original_name TEXT,
     title TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     is_featured INTEGER DEFAULT 0,
     FOREIGN KEY(user_id) REFERENCES users(id)
   );
@@ -61,6 +53,7 @@ db.exec(`
     url TEXT NOT NULL,
     title TEXT,
     icon TEXT,
+    category TEXT DEFAULT '',
     is_public INTEGER DEFAULT 1,
     is_protected INTEGER DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -93,8 +86,13 @@ ensureColumn('users', 'pin', 'TEXT');
 ensureColumn('users', 'role', "TEXT DEFAULT 'user'");
 ensureColumn('users', 'is_approved', 'INTEGER DEFAULT 0');
 ensureColumn('apps', 'is_featured', 'INTEGER DEFAULT 0');
+ensureColumn('apps', 'updated_at', 'DATETIME');
 ensureColumn('bookmarks', 'is_public', 'INTEGER DEFAULT 1');
 ensureColumn('bookmarks', 'is_protected', 'INTEGER DEFAULT 0');
+ensureColumn('bookmarks', 'category', "TEXT DEFAULT ''");
+
+// Backfill updated_at for legacy rows where it's NULL
+db.exec('UPDATE apps SET updated_at = created_at WHERE updated_at IS NULL');
 
 // Create Performance Indexes safely after columns are guaranteed to exist
 db.exec(`
@@ -121,7 +119,10 @@ export const findUserById = (id) => {
 };
 
 export const getAllUsers = () => {
-  const stmt = db.prepare('SELECT id, username, role, is_approved FROM users ORDER BY id DESC');
+  const stmt = db.prepare(`
+    SELECT id, username, role, is_approved, (pin IS NOT NULL AND pin != '') as has_pin
+    FROM users ORDER BY id DESC
+  `);
   return stmt.all();
 };
 
@@ -132,14 +133,16 @@ export const updateUserStatus = (userId, isApproved) => {
 
 // --- App Functions ---
 export const createApp = (userId, slug, originalName, title) => {
-  const stmt = db.prepare('INSERT INTO apps (user_id, slug, original_name, title) VALUES (?, ?, ?, ?)');
+  const stmt = db.prepare(
+    'INSERT INTO apps (user_id, slug, original_name, title, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)'
+  );
   const res = stmt.run(userId, slug, originalName, title);
   invalidateCache([CACHE_KEYS.FEATURED_APPS]);
   return res;
 };
 
 export const getAppsByUser = (userId) => {
-  const stmt = db.prepare('SELECT * FROM apps WHERE user_id = ? ORDER BY created_at DESC');
+  const stmt = db.prepare('SELECT * FROM apps WHERE user_id = ? ORDER BY COALESCE(updated_at, created_at) DESC');
   return stmt.all(userId);
 };
 
@@ -148,12 +151,21 @@ export const getAppBySlug = (slug) => {
   return stmt.get(slug);
 };
 
+export const getAppById = (id) => {
+  const stmt = db.prepare('SELECT * FROM apps WHERE id = ?');
+  return stmt.get(id);
+};
+
 export const updateApp = (slug, title, originalName) => {
   if (originalName) {
-    const stmt = db.prepare('UPDATE apps SET title = ?, original_name = ?, created_at = CURRENT_TIMESTAMP WHERE slug = ?');
+    const stmt = db.prepare(
+      'UPDATE apps SET title = ?, original_name = ?, updated_at = CURRENT_TIMESTAMP WHERE slug = ?'
+    );
     stmt.run(title, originalName, slug);
   } else {
-    const stmt = db.prepare('UPDATE apps SET title = ?, created_at = CURRENT_TIMESTAMP WHERE slug = ?');
+    const stmt = db.prepare(
+      'UPDATE apps SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE slug = ?'
+    );
     stmt.run(title, slug);
   }
   invalidateCache([CACHE_KEYS.FEATURED_APPS]);
@@ -168,10 +180,10 @@ export const deleteApp = (slug, userId) => {
 
 export const getAllApps = () => {
   const stmt = db.prepare(`
-    SELECT apps.*, users.username as author 
-    FROM apps 
-    JOIN users ON apps.user_id = users.id 
-    ORDER BY apps.created_at DESC
+    SELECT apps.*, users.username as author
+    FROM apps
+    JOIN users ON apps.user_id = users.id
+    ORDER BY COALESCE(apps.updated_at, apps.created_at) DESC
   `);
   return stmt.all();
 };
@@ -181,11 +193,12 @@ export const getFeaturedApps = async () => {
   if (cached) return cached;
 
   const stmt = db.prepare(`
-    SELECT apps.*, users.username as author 
-    FROM apps 
-    JOIN users ON apps.user_id = users.id 
-    WHERE apps.is_featured = 1 
-    ORDER BY apps.created_at DESC
+    SELECT apps.id, apps.slug, apps.title, apps.original_name, apps.created_at, apps.updated_at,
+           apps.is_featured, users.username as author
+    FROM apps
+    JOIN users ON apps.user_id = users.id
+    WHERE apps.is_featured = 1
+    ORDER BY COALESCE(apps.updated_at, apps.created_at) DESC
   `);
   const data = stmt.all();
   await cache.set(CACHE_KEYS.FEATURED_APPS, data, 1000 * 60 * 60 * 24);
@@ -207,14 +220,18 @@ export const getSetting = (key) => {
 };
 
 export const setSetting = (key, value) => {
-  const stmt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  const stmt = db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  );
   return stmt.run(key, value);
 };
 
 // --- Bookmark Functions ---
-export const createBookmark = (userId, url, title, icon, isPublic, isProtected = 0) => {
-  const stmt = db.prepare('INSERT INTO bookmarks (user_id, url, title, icon, is_public, is_protected) VALUES (?, ?, ?, ?, ?, ?)');
-  const res = stmt.run(userId, url, title, icon, isPublic, isProtected);
+export const createBookmark = (userId, url, title, icon, isPublic, isProtected = 0, category = '') => {
+  const stmt = db.prepare(
+    'INSERT INTO bookmarks (user_id, url, title, icon, category, is_public, is_protected) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  const res = stmt.run(userId, url, title, icon, category, isPublic, isProtected);
   invalidateCache([CACHE_KEYS.PUBLIC_BOOKMARKS]);
   return res;
 };
@@ -224,13 +241,31 @@ export const getBookmarksByUser = (userId) => {
   return stmt.all(userId);
 };
 
+export const getBookmarkById = (id, userId) => {
+  const stmt = db.prepare('SELECT * FROM bookmarks WHERE id = ? AND user_id = ?');
+  return stmt.get(id, userId);
+};
+
+export const updateBookmark = (id, userId, { url, title, icon, category, isPublic, isProtected }) => {
+  const stmt = db.prepare(`
+    UPDATE bookmarks
+    SET url = ?, title = ?, icon = ?, category = ?, is_public = ?, is_protected = ?
+    WHERE id = ? AND user_id = ?
+  `);
+  const res = stmt.run(url, title, icon, category, isPublic, isProtected, id, userId);
+  invalidateCache([CACHE_KEYS.PUBLIC_BOOKMARKS]);
+  return res;
+};
+
 export const getPublicBookmarks = async () => {
   const cached = await cache.get(CACHE_KEYS.PUBLIC_BOOKMARKS);
   if (cached) return cached;
 
   const data = db.prepare(`
-    SELECT bookmarks.*, users.username as author 
-    FROM bookmarks JOIN users ON bookmarks.user_id = users.id 
+    SELECT bookmarks.id, bookmarks.url, bookmarks.title, bookmarks.icon, bookmarks.category,
+           bookmarks.created_at, users.username as author
+    FROM bookmarks
+    JOIN users ON bookmarks.user_id = users.id
     WHERE bookmarks.is_public = 1 AND bookmarks.is_protected = 0
     ORDER BY bookmarks.created_at DESC
   `).all();
@@ -253,8 +288,10 @@ export const setUserPin = (userId, hashedPin) => {
 
 export const getProtectedBookmarks = (userId) => {
   return db.prepare(`
-    SELECT bookmarks.*, users.username as author 
-    FROM bookmarks JOIN users ON bookmarks.user_id = users.id 
+    SELECT bookmarks.id, bookmarks.url, bookmarks.title, bookmarks.icon, bookmarks.category,
+           bookmarks.created_at, users.username as author
+    FROM bookmarks
+    JOIN users ON bookmarks.user_id = users.id
     WHERE bookmarks.is_protected = 1 AND bookmarks.user_id = ?
     ORDER BY bookmarks.created_at DESC
   `).all(userId);

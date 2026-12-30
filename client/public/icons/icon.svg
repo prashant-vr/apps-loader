@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1b4b" />
+      <stop offset="50%" stop-color="#4f46e5" />
+      <stop offset="100%" stop-color="#7c3aed" />
+    </linearGradient>
+    <linearGradient id="tile" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#a5f3fc" stop-opacity="0.72" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <g transform="translate(256 256)">
+    <rect x="-105" y="42" width="150" height="150" rx="28" transform="rotate(-45) skewX(18) scale(1 0.62)" fill="#c4b5fd" fill-opacity="0.32" stroke="#e0e7ff" stroke-opacity="0.55" stroke-width="5"/>
+    <rect x="-105" y="-8" width="150" height="150" rx="28" transform="rotate(-45) skewX(18) scale(1 0.62)" fill="#a5f3fc" fill-opacity="0.38" stroke="#ecfeff" stroke-opacity="0.7" stroke-width="5"/>
+    <rect x="-105" y="-58" width="150" height="150" rx="28" transform="rotate(-45) skewX(18) scale(1 0.62)" fill="url(#tile)" fill-opacity="0.45" stroke="#ffffff" stroke-opacity="0.95" stroke-width="6"/>
+  </g>
+  <path d="M222 178 L164 226 L222 274" fill="none" stroke="#ffffff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M294 148 L244 232 H286 L256 312 L342 212 H296 L326 148 Z" fill="#ecfeff" stroke="#ffffff" stroke-width="6" stroke-linejoin="round"/>
+</svg>

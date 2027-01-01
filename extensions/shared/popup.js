@@ -182,10 +182,10 @@ const renderCategories = (categories) => {
 };
 
 const getVisibilityValues = () => {
-  const selected = document.querySelector('input[name="visibility"]:checked')?.value || 'public';
+  const selected = document.querySelector('input[name="visibility"]:checked')?.value || 'private';
   if (selected === 'vault') return { isPublic: false, isProtected: true };
-  if (selected === 'private') return { isPublic: false, isProtected: false };
-  return { isPublic: true, isProtected: false };
+  if (selected === 'public') return { isPublic: true, isProtected: false };
+  return { isPublic: false, isProtected: false };
 };
 
 const setVisibilityRadio = (bm) => {

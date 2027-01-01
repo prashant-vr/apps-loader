@@ -66,18 +66,20 @@ const DashboardPage = () => {
   const [deleteAppTarget, setDeleteAppTarget] = useState(null);
   const [deleteBmTarget, setDeleteBmTarget] = useState(null);
 
-  // Bookmark filter & edit modal
+  // Bookmark filter, bulk select & edit modal
   const [bmFilter, setBmFilter] = useState('all'); // 'all' | 'public' | 'private' | 'vault'
+  const [selectedBmIds, setSelectedBmIds] = useState(() => new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [editingBm, setEditingBm] = useState(null);
-  const [editBmForm, setEditBmForm] = useState({ url: '', title: '', icon: '', category: '', visibility: 'public' });
+  const [editBmForm, setEditBmForm] = useState({ url: '', title: '', icon: '', category: '', visibility: 'private' });
   const importInputRef = useRef(null);
 
-  // Bookmark form
+  // Bookmark form (Private by default)
   const [bmUrl, setBmUrl] = useState('');
   const [bmTitle, setBmTitle] = useState('');
   const [bmIcon, setBmIcon] = useState('');
   const [bmCategory, setBmCategory] = useState('');
-  const [bmPublic, setBmPublic] = useState(true);
+  const [bmPublic, setBmPublic] = useState(false);
   const [bmProtected, setBmProtected] = useState(false);
   const [bmExpanded, setBmExpanded] = useState(false);
   const [fetchingMeta, setFetchingMeta] = useState(false);
@@ -173,7 +175,7 @@ const DashboardPage = () => {
       setBmTitle('');
       setBmIcon('');
       setBmCategory('');
-      setBmPublic(true);
+      setBmPublic(false);
       setBmProtected(false);
       setBmExpanded(false);
       invalidateBookmarks();
@@ -183,13 +185,65 @@ const DashboardPage = () => {
 
   const deleteBmMutation = useMutation({
     mutationFn: (id) => bookmarksApi.remove(id),
-    onSuccess: () => {
+    onSuccess: (_res, id) => {
       toast.success('Bookmark removed');
       setDeleteBmTarget(null);
+      setSelectedBmIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       invalidateBookmarks();
     },
     onError: (err) => toast.error(err.message)
   });
+
+  const bulkUpdateBmMutation = useMutation({
+    mutationFn: ({ ids, visibility }) => bookmarksApi.bulkUpdate(ids, visibility),
+    onSuccess: (res, vars) => {
+      toast.success(`Updated ${res.updated} bookmark(s) to ${vars.visibility}`);
+      setSelectedBmIds(new Set());
+      invalidateBookmarks();
+    },
+    onError: (err) => toast.error(err.message)
+  });
+
+  const bulkDeleteBmMutation = useMutation({
+    mutationFn: (ids) => bookmarksApi.bulkDelete(ids),
+    onSuccess: (res) => {
+      toast.success(`Deleted ${res.deleted} bookmark(s)`);
+      setSelectedBmIds(new Set());
+      setBulkDeleteOpen(false);
+      invalidateBookmarks();
+    },
+    onError: (err) => toast.error(err.message)
+  });
+
+  const toggleSelectBm = (id) => {
+    setSelectedBmIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allFilteredSelected =
+    filteredBookmarks.length > 0 && filteredBookmarks.every((bm) => selectedBmIds.has(bm.id));
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedBmIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        filteredBookmarks.forEach((bm) => next.delete(bm.id));
+      } else {
+        filteredBookmarks.forEach((bm) => next.add(bm.id));
+      }
+      return next;
+    });
+  };
+
+  const selectedIdsArray = Array.from(selectedBmIds);
 
   const updateBmMutation = useMutation({
     mutationFn: ({ id, payload }) => bookmarksApi.update(id, payload),
@@ -908,67 +962,159 @@ const DashboardPage = () => {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {filteredBookmarks.map((bm) => (
-                    <div
-                      key={bm.id}
-                      className="rounded-2xl bg-base-100 border border-base-200 hover:border-secondary/40 p-4 flex items-center gap-3 transition-all"
-                    >
-                      <img
-                        src={bm.icon || '/icons/icon-192.png'}
-                        alt=""
-                        className="w-9 h-9 rounded-xl bg-base-200 border border-base-300/60 object-contain p-1 shrink-0"
-                        loading="lazy"
-                        onError={(e) => {
-                          e.currentTarget.src = '/icons/icon-192.png';
-                        }}
+                <div className="space-y-3">
+                  {/* Select All + Bulk Action Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-base-content/75 select-none">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredSelected}
+                        onChange={toggleSelectAllFiltered}
+                        className="checkbox checkbox-xs checkbox-primary"
                       />
-                      <div className="min-w-0 flex-1">
-                        <a
-                          href={bm.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-semibold text-sm truncate block hover:text-secondary transition-colors"
-                        >
-                          {bm.title || bm.url}
-                        </a>
-                        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                          {bm.is_protected ? (
-                            <span className="badge badge-error badge-xs gap-0.5">
-                              <Lock className="w-2.5 h-2.5" /> Vault
-                            </span>
-                          ) : bm.is_public ? (
-                            <span className="badge badge-primary badge-xs">Public</span>
-                          ) : (
-                            <span className="badge badge-ghost badge-xs">Private</span>
-                          )}
-                          {bm.category && (
-                            <span className="badge badge-outline badge-xs">{bm.category}</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <span>
+                        {allFilteredSelected ? 'Deselect all' : `Select all (${filteredBookmarks.length})`}
+                      </span>
+                    </label>
+                    {selectedIdsArray.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedBmIds(new Set())}
+                        className="link link-hover text-xs text-base-content/60"
+                      >
+                        Clear selection ({selectedIdsArray.length})
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedIdsArray.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-primary/10 border border-primary/30 px-3.5 py-2.5">
+                      <span className="text-xs font-bold text-primary">
+                        {selectedIdsArray.length} selected
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {isApproved && (
-                          <button
-                            type="button"
-                            onClick={() => openEditBookmark(bm)}
-                            className="btn btn-ghost btn-circle btn-xs"
-                            title="Edit bookmark"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              disabled={bulkUpdateBmMutation.isPending}
+                              onClick={() =>
+                                bulkUpdateBmMutation.mutate({ ids: selectedIdsArray, visibility: 'public' })
+                              }
+                              className="btn btn-xs btn-primary gap-1"
+                            >
+                              <Eye className="w-3 h-3" /> Public
+                            </button>
+                            <button
+                              type="button"
+                              disabled={bulkUpdateBmMutation.isPending}
+                              onClick={() =>
+                                bulkUpdateBmMutation.mutate({ ids: selectedIdsArray, visibility: 'private' })
+                              }
+                              className="btn btn-xs btn-neutral gap-1"
+                            >
+                              Private
+                            </button>
+                            <button
+                              type="button"
+                              disabled={bulkUpdateBmMutation.isPending}
+                              onClick={() =>
+                                bulkUpdateBmMutation.mutate({ ids: selectedIdsArray, visibility: 'vault' })
+                              }
+                              className="btn btn-xs btn-outline btn-error gap-1"
+                            >
+                              <Lock className="w-3 h-3" /> Vault
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"
-                          onClick={() => setDeleteBmTarget(bm)}
-                          className="btn btn-ghost btn-circle btn-xs text-error/70 hover:text-error hover:bg-error/10"
-                          title="Delete bookmark"
+                          disabled={bulkDeleteBmMutation.isPending}
+                          onClick={() => setBulkDeleteOpen(true)}
+                          className="btn btn-xs btn-error text-white gap-1"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" /> Delete
                         </button>
                       </div>
                     </div>
-                  ))}
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {filteredBookmarks.map((bm) => {
+                      const isSelected = selectedBmIds.has(bm.id);
+                      return (
+                        <div
+                          key={bm.id}
+                          className={`rounded-2xl bg-base-100 border p-4 flex items-center gap-3 transition-all ${
+                            isSelected
+                              ? 'border-primary ring-1 ring-primary/30 bg-primary/5'
+                              : 'border-base-200 hover:border-secondary/40'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectBm(bm.id)}
+                            aria-label={`Select ${bm.title || bm.url}`}
+                            className="checkbox checkbox-xs checkbox-primary shrink-0"
+                          />
+                          <img
+                            src={bm.icon || '/icons/icon-192.png'}
+                            alt=""
+                            className="w-9 h-9 rounded-xl bg-base-200 border border-base-300/60 object-contain p-1 shrink-0"
+                            loading="lazy"
+                            onError={(e) => {
+                              e.currentTarget.src = '/icons/icon-192.png';
+                            }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <a
+                              href={bm.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-sm truncate block hover:text-secondary transition-colors"
+                            >
+                              {bm.title || bm.url}
+                            </a>
+                            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                              {bm.is_protected ? (
+                                <span className="badge badge-error badge-xs gap-0.5">
+                                  <Lock className="w-2.5 h-2.5" /> Vault
+                                </span>
+                              ) : bm.is_public ? (
+                                <span className="badge badge-primary badge-xs">Public</span>
+                              ) : (
+                                <span className="badge badge-ghost badge-xs">Private</span>
+                              )}
+                              {bm.category && (
+                                <span className="badge badge-outline badge-xs">{bm.category}</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            {isApproved && (
+                              <button
+                                type="button"
+                                onClick={() => openEditBookmark(bm)}
+                                className="btn btn-ghost btn-circle btn-xs"
+                                title="Edit bookmark"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setDeleteBmTarget(bm)}
+                              className="btn btn-ghost btn-circle btn-xs text-error/70 hover:text-error hover:bg-error/10"
+                              title="Delete bookmark"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -1313,6 +1459,16 @@ const DashboardPage = () => {
         loading={deleteBmMutation.isPending}
         onCancel={() => setDeleteBmTarget(null)}
         onConfirm={() => deleteBmMutation.mutate(deleteBmTarget.id)}
+      />
+
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        title={`Delete ${selectedIdsArray.length} bookmark(s)?`}
+        description="This permanently removes all selected bookmarks. This action cannot be undone."
+        confirmLabel={`Delete ${selectedIdsArray.length}`}
+        loading={bulkDeleteBmMutation.isPending}
+        onCancel={() => setBulkDeleteOpen(false)}
+        onConfirm={() => bulkDeleteBmMutation.mutate(selectedIdsArray)}
       />
     </AppShell>
   );

@@ -640,8 +640,13 @@ router.post('/bookmarks', requireAuthApi, requireApprovalApi, (req, res) => {
   const icon = rawIcon && isSafeHttpUrl(rawIcon) ? rawIcon : '';
   const category = String(req.body?.category || '').trim().slice(0, 40);
   const isProtected = req.body?.isProtected ? 1 : 0;
-  // Protected vault items are never shown publicly
-  const isPublic = isProtected ? 0 : (req.body?.isPublic === false ? 0 : 1);
+  // Private by default; protected vault items are never shown publicly
+  const wantsPublic =
+    req.body?.isPublic === true ||
+    req.body?.isPublic === 1 ||
+    req.body?.isPublic === '1' ||
+    req.body?.isPublic === 'on';
+  const isPublic = isProtected ? 0 : (wantsPublic ? 1 : 0);
 
   try {
     const info = db.createBookmark(req.user.id, url, title, icon, isPublic, isProtected, category);
@@ -652,6 +657,51 @@ router.post('/bookmarks', requireAuthApi, requireApprovalApi, (req, res) => {
     console.error('[Bookmark] Create error:', err);
     return res.status(500).json({ error: 'Failed to save bookmark' });
   }
+});
+
+// Bulk update bookmark visibility (public / private / vault)
+router.patch('/bookmarks/bulk', requireAuthApi, requireApprovalApi, (req, res) => {
+  const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  const ids = [...new Set(rawIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
+  if (ids.length === 0) {
+    return res.status(400).json({ error: 'Select at least one bookmark to update.' });
+  }
+
+  let isPublic = 0;
+  let isProtected = 0;
+  const vis = String(req.body?.visibility || '').toLowerCase();
+  if (vis === 'vault') {
+    isPublic = 0;
+    isProtected = 1;
+  } else if (vis === 'public') {
+    isPublic = 1;
+    isProtected = 0;
+  } else if (vis === 'private') {
+    isPublic = 0;
+    isProtected = 0;
+  } else if (req.body?.isProtected !== undefined || req.body?.isPublic !== undefined) {
+    isProtected = req.body?.isProtected ? 1 : 0;
+    isPublic = isProtected ? 0 : (req.body?.isPublic ? 1 : 0);
+  } else {
+    return res.status(400).json({ error: 'Specify visibility: public, private, or vault.' });
+  }
+
+  const updated = db.bulkUpdateBookmarksVisibility(req.user.id, ids, { isPublic, isProtected });
+  console.log(`[Bookmark] Bulk updated ${updated} bookmark(s) to ${vis || (isProtected ? 'vault' : isPublic ? 'public' : 'private')} by ${req.user.username}`);
+  return res.json({ success: true, updated, isPublic, isProtected });
+});
+
+// Bulk delete bookmarks
+router.post('/bookmarks/bulk-delete', requireAuthApi, (req, res) => {
+  const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  const ids = [...new Set(rawIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
+  if (ids.length === 0) {
+    return res.status(400).json({ error: 'Select at least one bookmark to delete.' });
+  }
+
+  const deleted = db.bulkDeleteBookmarks(req.user.id, ids);
+  console.log(`[Bookmark] Bulk deleted ${deleted} bookmark(s) by ${req.user.username}`);
+  return res.json({ success: true, deleted });
 });
 
 router.patch('/bookmarks/:id', requireAuthApi, requireApprovalApi, (req, res) => {

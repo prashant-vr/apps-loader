@@ -54,7 +54,7 @@ db.exec(`
     title TEXT,
     icon TEXT,
     category TEXT DEFAULT '',
-    is_public INTEGER DEFAULT 1,
+    is_public INTEGER DEFAULT 0,
     is_protected INTEGER DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(user_id) REFERENCES users(id)
@@ -99,7 +99,7 @@ ensureColumn('users', 'role', "TEXT DEFAULT 'user'");
 ensureColumn('users', 'is_approved', 'INTEGER DEFAULT 0');
 ensureColumn('apps', 'is_featured', 'INTEGER DEFAULT 0');
 ensureColumn('apps', 'updated_at', 'DATETIME');
-ensureColumn('bookmarks', 'is_public', 'INTEGER DEFAULT 1');
+ensureColumn('bookmarks', 'is_public', 'INTEGER DEFAULT 0');
 ensureColumn('bookmarks', 'is_protected', 'INTEGER DEFAULT 0');
 ensureColumn('bookmarks', 'category', "TEXT DEFAULT ''");
 
@@ -297,6 +297,34 @@ export const deleteBookmark = (id, userId) => {
   const res = stmt.run(id, userId);
   invalidateCache([CACHE_KEYS.PUBLIC_BOOKMARKS]);
   return res;
+};
+
+export const bulkDeleteBookmarks = (userId, ids) => {
+  const del = db.prepare('DELETE FROM bookmarks WHERE id = ? AND user_id = ?');
+  let count = 0;
+  const runTx = db.transaction((list) => {
+    for (const id of list) {
+      count += del.run(id, userId).changes;
+    }
+  });
+  runTx(ids);
+  if (count > 0) invalidateCache([CACHE_KEYS.PUBLIC_BOOKMARKS]);
+  return count;
+};
+
+export const bulkUpdateBookmarksVisibility = (userId, ids, { isPublic, isProtected }) => {
+  const upd = db.prepare(
+    'UPDATE bookmarks SET is_public = ?, is_protected = ? WHERE id = ? AND user_id = ?'
+  );
+  let count = 0;
+  const runTx = db.transaction((list) => {
+    for (const id of list) {
+      count += upd.run(isPublic ? 1 : 0, isProtected ? 1 : 0, id, userId).changes;
+    }
+  });
+  runTx(ids);
+  if (count > 0) invalidateCache([CACHE_KEYS.PUBLIC_BOOKMARKS]);
+  return count;
 };
 
 export const setUserPin = (userId, hashedPin) => {

@@ -61,7 +61,7 @@ const SharePage = () => {
   const [icon, setIcon] = useState('');
   const [category, setCategory] = useState('');
   const [categories, setCategories] = useState([]);
-  const [visibility, setVisibility] = useState('public'); // 'public' | 'private' | 'vault'
+  const [visibility, setVisibility] = useState('private'); // 'public' | 'private' | 'vault'
   const [existing, setExisting] = useState(null);
   const [fetchingMeta, setFetchingMeta] = useState(false);
   const [savedResult, setSavedResult] = useState(null);

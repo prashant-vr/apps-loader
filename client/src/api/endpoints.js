@@ -32,6 +32,10 @@ export const bookmarksApi = {
   create: (payload) => apiRequest('/api/bookmarks', { method: 'POST', body: payload }),
   update: (id, payload) => apiRequest(`/api/bookmarks/${id}`, { method: 'PATCH', body: payload }),
   remove: (id) => apiRequest(`/api/bookmarks/${id}`, { method: 'DELETE' }),
+  bulkUpdate: (ids, visibility) =>
+    apiRequest('/api/bookmarks/bulk', { method: 'PATCH', body: { ids, visibility } }),
+  bulkDelete: (ids) =>
+    apiRequest('/api/bookmarks/bulk-delete', { method: 'POST', body: { ids } }),
   importData: (payload) => apiRequest('/api/bookmarks/import', { method: 'POST', body: payload }),
   exportUrl: (format = 'json') => `/api/bookmarks/export?format=${encodeURIComponent(format)}`,
   setPin: (pin) => apiRequest('/api/settings/pin', { method: 'PUT', body: { pin } }),

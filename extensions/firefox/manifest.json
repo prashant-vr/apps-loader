@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Apps Loader Bookmarks",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Save, categorize, and search bookmarks in Apps Loader (apps-loader.logicmesh.ovh) directly from Firefox popup or sidebar.",
   "browser_specific_settings": {
     "gecko": {

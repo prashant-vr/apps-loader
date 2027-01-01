@@ -130,7 +130,7 @@ if (menusApi?.onClicked) {
           url,
           title: String(title || '').trim(),
           icon: /^https?:\/\//i.test(icon) ? icon : '',
-          isPublic: true,
+          isPublic: false,
           isProtected: false
         })
       });
